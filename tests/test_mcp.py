@@ -257,6 +257,51 @@ def test_swdl_runs_sdo_when_asked_and_names_the_device_that_failed(fw_bench):
     assert one["status"] == "ok" and strategy.runs[-1][1] == [n1]
 
 
+def test_firmware_upload_copies_a_known_file_into_the_library(fw_bench, tmp_path):
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "board_3.bin").write_bytes(b"new image")
+    got, failed = call(fw_bench, "firmware_upload", path=str(build / "board_3.bin"))
+    assert not failed and got["file"] == "board_3.bin" and got["known"] and not got["replaced"]
+    assert (tmp_path / "fw" / "board_3.bin").read_bytes() == b"new image"
+    listed, _ = call(fw_bench, "firmware_list")
+    assert {"file": "board_3.bin", "version": "board_3", "tag": "", "known": True} in listed
+    assert '"board_3.bin" added from' in fw_bench.logs[-1]["msg"]
+    renamed, _ = call(fw_bench, "firmware_upload", path=str(build / "board_3.bin"), file="board_3_r2.bin")
+    assert renamed["file"] == "board_3_r2.bin" and (tmp_path / "fw" / "board_3_r2.bin").is_file()
+
+
+def test_firmware_upload_refuses_what_no_extension_knows_and_paths_it_cannot_use(fw_bench, tmp_path):
+    (tmp_path / "notes.txt").write_text("not firmware")
+    msg, failed = call(fw_bench, "firmware_upload", path=str(tmp_path / "notes.txt"))
+    assert failed and "no installed extension knows" in msg
+    assert not (tmp_path / "fw" / "notes.txt").exists()
+    msg, failed = call(fw_bench, "firmware_upload", path="board_2.bin")
+    assert failed and "absolute path" in msg
+    msg, failed = call(fw_bench, "firmware_upload", path=str(tmp_path / "missing.bin"))
+    assert failed and "not a file" in msg
+    (tmp_path / "x.bin").write_bytes(b"x")
+    msg, failed = call(fw_bench, "firmware_upload", path=str(tmp_path / "x.bin"), file="../x.bin")
+    assert failed and "not a path" in msg
+
+
+def test_firmware_upload_replaces_a_file_only_when_asked(fw_bench, tmp_path):
+    (tmp_path / "board_2.bin").write_bytes(b"image")
+    same, failed = call(fw_bench, "firmware_upload", path=str(tmp_path / "board_2.bin"))
+    assert not failed and same == {"file": "board_2.bin", "unchanged": True}
+    (tmp_path / "board_2.bin").write_bytes(b"rebuilt image")
+    msg, failed = call(fw_bench, "firmware_upload", path=str(tmp_path / "board_2.bin"))
+    assert failed and "replace: true" in msg
+    assert (tmp_path / "fw" / "board_2.bin").read_bytes() == b"image"
+    fw_bench.swdl_run, fw_bench.fw_sel = True, "board_2.bin"
+    msg, failed = call(fw_bench, "firmware_upload", path=str(tmp_path / "board_2.bin"), replace=True)
+    assert failed and "being downloaded" in msg
+    fw_bench.swdl_run = False
+    got, failed = call(fw_bench, "firmware_upload", path=str(tmp_path / "board_2.bin"), replace=True)
+    assert not failed and got["replaced"]
+    assert (tmp_path / "fw" / "board_2.bin").read_bytes() == b"rebuilt image"
+
+
 def test_the_405_on_a_get_is_followed_by_a_line_saying_it_is_expected(tmp_path, caplog):
     """An MCP client's GET is answered 405 by design, and on the console
     uvicorn's access line for it reads like an error. The line after it
