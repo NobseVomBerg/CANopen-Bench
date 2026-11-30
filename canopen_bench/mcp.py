@@ -25,6 +25,7 @@ import re
 import statistics
 import time
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from starlette.background import BackgroundTask
@@ -422,6 +423,51 @@ def firmware_list(b, a):
             for e in b._fw_catalog()]
 
 
+def firmware_upload(b, a):
+    """A firmware file into the library, from a path on the computer the
+    bench runs on — what the page's upload does with a file from the
+    browser. An assistant cannot hand over the bytes themselves: a firmware
+    image is a few hundred kilobytes, and as base64 that is far more than
+    one call carries.
+
+    Only a file an installed extension knows. The page takes anything and
+    greys out what nobody knows; here the bench reads a path somebody
+    else names, and a file that is no firmware has no business being
+    copied anywhere by it.
+    """
+    src = Path(str(a["path"]))
+    if not src.is_absolute():
+        raise ValueError(f"{src}: an absolute path on the computer the bench runs on")
+    name = str(a.get("file") or src.name)
+    if Path(name).name != name or name in (".", ".."):
+        raise ValueError(f"file {name!r}: a file name, not a path")
+    if not src.is_file():
+        raise ValueError(f"{src} is not a file on the computer the bench runs on")
+    folder = Path(b.paths.get("fw", ""))
+    if not b.paths.get("fw"):
+        raise ValueError("the bench has no firmware folder (Setup > Folders)")
+    if not b._describe_fw(src).get("known"):
+        raise ValueError(f"{src.name}: no installed extension knows this format — not added")
+    data = src.read_bytes()
+    target = folder / name
+    replaced = target.is_file()
+    if replaced and target.read_bytes() == data:
+        return {"file": name, "unchanged": True}
+    if replaced and not a.get("replace"):
+        raise ValueError(f"{name} is in the library already, with other content — "
+                         "replace: true replaces it, or give another name")
+    if replaced and b.swdl_run and name == b.fw_sel:
+        raise ValueError(f"{name} is being downloaded right now")
+    folder.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    b._fw_cache.pop(name, None)  # same name, other bytes: ask again
+    entry = next((e for e in b._fw_catalog() if e["file"] == name), {"known": False})
+    size = f"{len(data) // 1024} kB" if len(data) >= 1024 else f"{len(data)} bytes"
+    b.log(f'SWDL "{name}" {"replaced" if replaced else "added"} from {src} ({size}) · MCP')
+    return {"file": name, "version": entry.get("ver"), "tag": entry.get("tag"),
+            "meta": entry.get("meta"), "known": entry["known"], "replaced": replaced}
+
+
 async def swdl(b, a):
     _connected(b)
     asked = a.get("nodes") or ([a["node"]] if a.get("node") is not None else [])
@@ -552,6 +598,15 @@ TOOLS = [
             {"choice": {"type": "string", "enum": ["ok", "no", "cancel"]},
              "value": {"type": "string"}}, ("choice",)),
     McpTool("firmware_list", "Firmware files in the bench's library.", firmware_list, read_only=True),
+    McpTool("firmware_upload", "Copy a firmware file into the bench's library, from a path on the "
+            "computer the bench runs on, for swdl to download. Only a format an installed extension "
+            "knows. A file of the same name with other content is replaced only with replace: true.",
+            firmware_upload,
+            {"path": {"type": "string", "description": "absolute path of the file"},
+             "file": {"type": "string", "description": "its name in the library (default: the "
+                                                      "file's own name)"},
+             "replace": {"type": "boolean", "description": "replace a library file of that name"}},
+            ("path",)),
     McpTool("swdl", "Download a firmware file from the library to one or more devices in one run. "
             "pdo sends to all of them at once, sdo to one after another. Leave mode out unless the "
             "user names one: the installed download's preferred transfer is used "
