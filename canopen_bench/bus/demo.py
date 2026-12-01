@@ -140,8 +140,10 @@ class EdsDemoBus(BusInterface):
         # devices_only: a row describing no device has nothing to simulate,
         # and inventing a DUT from it would put a device on the demo bus that
         # no EDS ever claimed to describe
+        # and not a row for a state of a device (a bootloader): that is the
+        # same unit answering otherwise, not one more of them
         entries = [e for e in self.db.eds_list(devices_only=True)
-                   if e["enabled"] and self._load_od(e["file"]) is not None]
+                   if e["enabled"] and not e.get("when") and self._load_od(e["file"]) is not None]
 
         self._devices = {}
         self._lss = []

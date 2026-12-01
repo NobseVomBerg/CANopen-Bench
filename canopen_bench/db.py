@@ -54,12 +54,16 @@ class Db:
                 variant_sub TEXT NOT NULL DEFAULT '',
                 variant_map TEXT NOT NULL DEFAULT '{}',
                 display_slots TEXT NOT NULL DEFAULT '[]',
-                device_commands TEXT NOT NULL DEFAULT '[]')""")
-            # migration for workspaces created before device_commands existed
+                device_commands TEXT NOT NULL DEFAULT '[]',
+                state_when TEXT NOT NULL DEFAULT '{}')""")
+            # migration for workspaces created before these columns existed
             cols = {r["name"] for r in c.execute("PRAGMA table_info(eds_files)")}
             if "device_commands" not in cols:
                 c.execute("ALTER TABLE eds_files ADD COLUMN "
                           "device_commands TEXT NOT NULL DEFAULT '[]'")
+            if "state_when" not in cols:
+                c.execute("ALTER TABLE eds_files ADD COLUMN "
+                          "state_when TEXT NOT NULL DEFAULT '{}'")
 
     # -- kv --------------------------------------------------------------
     def get(self, key: str, default: Any = None) -> Any:
@@ -119,6 +123,7 @@ class Db:
             "variant_map": json.loads(r["variant_map"]),
             "display_slots": json.loads(r["display_slots"]),
             "device_commands": json.loads(r["device_commands"]),
+            "when": json.loads(r["state_when"]),
         } for r in rows]
 
     def eds_add(self, file: str, dev_name: str, ident: str, code: str = "", enabled: bool = True) -> None:
@@ -170,6 +175,15 @@ class Db:
         with self._lock, self._conn as c:
             c.execute("UPDATE eds_files SET device_commands=? WHERE file=?",
                       (json.dumps(commands), file))
+
+    def eds_set_when(self, file: str, when: dict) -> None:
+        """The object value this row needs besides the identity —
+        ``{index, sub, value}``, or {} for a row the identity alone decides.
+        The way to tell two states of one device apart that answer with
+        the same identity: a bootloader and the firmware it starts, which
+        need different object dictionaries."""
+        with self._lock, self._conn as c:
+            c.execute("UPDATE eds_files SET state_when=? WHERE file=?", (json.dumps(when or {}), file))
 
     def eds_count(self, devices_only: bool = False) -> int:
         """Rows in the EDS registry.

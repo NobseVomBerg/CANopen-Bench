@@ -90,6 +90,10 @@ BASE_EDS = Path(__file__).resolve().parent / "seed" / "CiA301Base.eds"
 
 TICK_S = 0.8
 SCAN_DELAY_S = 1.1
+#: how long after a device's boot-up its EDS is looked at again
+#: (``_recheck_eds``): a D3 sends a second boot-up 0.6 s after the first,
+#: once its controller has restarted, and answers nothing in between
+EDS_RECHECK_S = 1.0
 #: how often what the bus carried past is written to the workspace
 #: database. Often enough that a bench closed with Ctrl-C loses seconds,
 #: not a session; rare enough that a busy bus is not a busy disk.
@@ -1374,6 +1378,8 @@ class Bench:
         self._trace_import: tuple[list[dict], dict] | None = None
         self._trace_freeze: tuple[list[dict], dict] | None = None
         self._tick_rows: list[dict] = []  # drained since the last tick, for the statistics
+        #: node -> when its EDS is due to be looked at again after a boot-up
+        self._eds_recheck: dict[int, float] = {}
         self.bus_load = 0.0  # rolling %, estimated from traced frames
         self.err_frames = 0  # error frames seen since connect
         self._load_win: deque[tuple[float, int]] = deque()  # (monotonic, bits) per tick
@@ -1825,6 +1831,10 @@ class Bench:
             # a boot-up: the heartbeat's COB-ID, one byte 00 — the device has
             # just started, whatever made it
             self._forget_dev_cmds(node, "the device restarted")
+            dev = next((d for d in self.devices if d["node"] == node), None)
+            if dev and normalize_identity(dev.get("ident", "")) in self._eds_states():
+                # it may have started into another state: its bootloader
+                self._eds_recheck[node] = time.monotonic() + EDS_RECHECK_S
         state = HB_STATE.get(data)
         if state is None:
             return
@@ -1846,6 +1856,7 @@ class Bench:
             rows, self._tick_rows = self._tick_rows, []
             self._update_bus_stats(rows)
             self._check_heartbeats()
+            self._recheck_eds()
             dirty = True  # stats/load move every tick while draining
         if self.running and self._run_mode == "sim":
             self._run_step()
@@ -2642,13 +2653,15 @@ class Bench:
             winner = eds_by_ident[ident]["file"]
             self.log(f"EDS  identity conflict {ident}: {', '.join(files)} — newest file wins ({winner})")
 
+        states = self._eds_states()
+
         def probe() -> list[tuple]:
             """All bus traffic — probe, identity and variant reads — off the
             event loop: on real hardware this holds settle waits and SDO
             timeouts that would otherwise stall WebSocket, trace and UI."""
             results = []
             for f in bus.scan(node_from, node_to):
-                entry = eds_by_ident.get(normalize_identity(f.identity))
+                entry = self._eds_for(f.node, f.identity, eds_by_ident, states)
                 variant = self._read_variant(f.node, entry) if entry else ""
                 results.append((f, entry, variant))
             return results
@@ -3757,6 +3770,8 @@ class Bench:
         self.db.eds_add(e["file"], e["dev"], e["ident"], e["code"], e["enabled"])
         if e.get("commands"):
             self.db.eds_set_commands(e["file"], e["commands"])
+        if e.get("when"):
+            self.db.eds_set_when(e["file"], e["when"])
         if variant := e.get("variant"):
             # where this device family keeps its variant number. The panel
             # lets an operator configure it per row; a family whose plugin
@@ -3790,6 +3805,7 @@ class Bench:
         since the list edits them, and are left as they are.
         """
         have = {e["file"]: e["device_commands"] for e in self.db.eds_list()}
+        whens = {e["file"]: e["when"] for e in self.db.eds_list()}
         for p in self.plugins:
             try:
                 rows = list(p.seed_eds())
@@ -3807,6 +3823,11 @@ class Bench:
                     self.db.eds_set_commands(e["file"], wanted)
                     have[e["file"]] = wanted
                     self.log(f"EDS  {e['file']} device commands updated from the installed plugin")
+                # the state a row is for is the plugin's to say, like its
+                # commands: it decides which object dictionary a device gets
+                if e["file"] in whens and whens[e["file"]] != (e.get("when") or {}):
+                    self.db.eds_set_when(e["file"], e.get("when") or {})
+                    whens[e["file"]] = e.get("when") or {}
 
     def _seed_base_eds(self) -> None:
         """Install the generic CiA 301 EDS and register it with no identity.
@@ -3924,10 +3945,13 @@ class Bench:
         in the browser, where the device's raw identity and the registry's
         normalized one are two spellings of one number."""
         by_identity = self._eds_by_identity()
+        states = self._eds_states()
         out: dict[str, str] = {}
         for d in self.devices:
             if d.get("ident"):
-                entry = by_identity.get(normalize_identity(d["ident"]))
+                key = normalize_identity(d["ident"])
+                entry = next((e for e in states.get(key, []) if e["file"] == d["eds"]),
+                             by_identity.get(key))
                 if entry:
                     out[str(d["node"])] = entry["file"]
         return out
@@ -3942,16 +3966,89 @@ class Bench:
             except OSError:
                 return 0.0
         out: dict[str, dict] = {}
-        for e in sorted((e for e in self._eds_rows() if e["enabled"]), key=mtime):
+        for e in sorted((e for e in self._eds_rows() if e["enabled"] and not e.get("when")),
+                        key=mtime):
             out[normalize_identity(e["ident"])] = e
         return out
 
+    def _eds_states(self) -> dict[str, list[dict]]:
+        """Normalized identity → the enabled rows that need an object value
+        besides it (``when``): the states of one device that answer with
+        one identity — a bootloader beside its firmware. They are not
+        conflicts. The row without one stays what the identity alone gets."""
+        out: dict[str, list[dict]] = {}
+        for e in self._eds_rows():
+            if e["enabled"] and e.get("when"):
+                out.setdefault(normalize_identity(e["ident"]), []).append(e)
+        return out
+
+    def _eds_for(self, node: int, ident: str, by_ident: dict | None = None,
+                 states: dict | None = None) -> dict | None:
+        """The row for the device at ``node``: one of its identity's state
+        rows whose object answers the value that row names, otherwise the
+        row the identity alone matches. Each object is read once, and only
+        where a state row asks for it; a read that fails picks no state.
+
+        On the bus, so off the event loop wherever a wait matters — the
+        scan does this in its probe thread."""
+        key = normalize_identity(ident)
+        by_ident = self._eds_by_identity() if by_ident is None else by_ident
+        states = self._eds_states() if states is None else states
+        answers: dict[tuple[str, str], int | None] = {}
+        for e in states.get(key, []):
+            when = e["when"]
+            at = (str(when.get("index", "")), _subhex(when.get("sub", "00")))
+            if at not in answers:
+                res = self.bus.sdo_read(node, *at)
+                answers[at] = _typed_number(res.value) if res.ok else None
+            try:
+                wanted = int(str(when.get("value", "")), 0)
+            except ValueError:
+                continue
+            if answers[at] is not None and answers[at] == wanted:
+                return e
+        return by_ident.get(key)
+
+    def _recheck_eds(self) -> None:
+        """After a boot-up: is the device still in the state its EDS is for?
+
+        A device that went into its bootloader answers with the same
+        identity and another object dictionary — the firmware's EDS would
+        offer objects that are not there. Looked at once the device has
+        settled (EDS_RECHECK_S) and only where its identity has state rows.
+
+        Not while a download, a run, a scan or a production flow talks to
+        the devices: the read would race their own SDO transfers, and they
+        put devices through their bootloader on purpose. It waits for them
+        and then sees the state they left the device in."""
+        if not self._eds_recheck or self.swdl_run or self.running or self.scan_busy \
+                or self._production_running():
+            return
+        now = time.monotonic()
+        for node, due in list(self._eds_recheck.items()):
+            if now < due:
+                continue
+            del self._eds_recheck[node]
+            dev = next((d for d in self.devices if d["node"] == node), None)
+            if dev is None or not self.connected:
+                continue
+            entry = self._eds_for(node, dev.get("ident", ""))
+            if entry is None or entry["file"] == dev["eds"]:
+                continue
+            when = entry.get("when") or {}
+            why = (f"{when.get('index')}:{_subhex(when.get('sub', '00'))[2:]} = {when.get('value')}"
+                   if when else "the identity alone")
+            self.log(f"EDS  node {node:02d} ⇒ {entry['file']} ({why}, after its boot-up)")
+            dev["eds"] = entry["file"]
+            self._changed()
+
     def _eds_conflicts(self) -> dict[str, list[str]]:
         """Normalized identity → file names, for identities that more than
-        one enabled EDS file claims."""
+        one enabled EDS file claims. A row for a state (``when``) claims
+        nothing on its own and is left out."""
         groups: dict[str, list[str]] = {}
         for e in self._eds_rows():
-            if e["enabled"]:
+            if e["enabled"] and not e.get("when"):
                 groups.setdefault(normalize_identity(e["ident"]), []).append(e["file"])
         return {ident: files for ident, files in groups.items() if len(files) > 1}
 
@@ -4974,12 +5071,18 @@ class Bench:
         promise, and a vendor panel has to be able to replace it rather
         than queue behind it. Among equals the first wins, and plugin
         panels are asked before the core's own (see ``_obj_panels``).
+
+        And a panel for the device's EDS beats one for its name: the EDS
+        says which object dictionary the device has, and a device that
+        went into its bootloader keeps the firmware's name with another
+        one (``_recheck_eds``).
         """
         sel = self.sel_devices
         if not sel:
             return None
         fits = [p for p in self._obj_panels if p.matches(sel[0])]
-        return next((p for p in fits if p.match), None) or (fits[0] if fits else None)
+        ranked = sorted(fits, key=lambda p: (not p.match, "eds" not in p.match))  # stable
+        return ranked[0] if ranked else None
 
     def _panel_open(self, panel, group) -> bool:
         """Whether a box is unfolded. The spec says how it opens the first
