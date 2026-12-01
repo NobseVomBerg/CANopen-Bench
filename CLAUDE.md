@@ -28,6 +28,13 @@ If the branch changes the tool's own code (`canopen_bench/**`, or what
 not per commit, and not for branches that only touch tests, docs, CI or
 this file. Rules in `CONTRIBUTING.md` under "Versioning".
 
+A commit whose author is Claude (`Claude <noreply@anthropic.com>`, the
+identity a cloud session commits with) ends with the owner as co-author,
+merges included — `Co-Authored-By: NobseVomBerg
+<168748760+NobseVomBerg@users.noreply.github.com>` on one line, the GitHub
+noreply address and never another one. A commit made under the owner's own
+git identity carries the Claude co-author line instead.
+
 Deleting a merged branch on the remote does not work from this
 environment: the git proxy rejects delete refspecs and there is no
 delete-branch tool. Delete it locally, then tell the user which branch
