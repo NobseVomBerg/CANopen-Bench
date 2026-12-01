@@ -805,7 +805,9 @@ function SetupPage({ s }) {
             <${SyncInput} value=${`${s.scanRange[0]} – ${s.scanRange[1]}`} title="Node-ID range of this bus: addressing (teach) assigns IDs up to the upper end, and the scan probes exactly this range — e.g. 1 – 32 (a single number means just that node)"
               onCommit=${(v) => { const m = v.match(/^\s*(\d+)(?:\D+(\d+))?\s*$/); if (m) send('set_scan_range', { from: +m[1], to: +(m[2] ?? m[1]) }); }} style=${inputStyle} />
           </label>
-          <label style="font-size:11px;color:var(--dim);font-weight:600;display:flex;flex-direction:column;gap:4px">SDO TIMEOUT (MS)<input value="500" style=${inputStyle} /></label>
+          <label title="How long an SDO transfer waits for each answer, for every device (50 – 10000 ms)" style="font-size:11px;color:var(--dim);font-weight:600;display:flex;flex-direction:column;gap:4px">SDO TIMEOUT (MS)
+            <${SyncInput} value=${String(s.sdoTimeoutMs)} onCommit=${(v) => send('set_sdo_timeout', { ms: v })} style=${inputStyle} />
+          </label>
           <label title="This tool's own CANopen node-ID as bus master, typically 126 or 127 — kept out of the auto-addressing range" style="font-size:11px;color:var(--dim);font-weight:600;display:flex;flex-direction:column;gap:4px">OWN NODE-ID
             <${SyncInput} value=${String(s.ownNodeId)} onCommit=${(v) => send('set_own_node_id', { node_id: v })} style=${inputStyle} />
           </label>

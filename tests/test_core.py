@@ -3014,6 +3014,23 @@ def test_tick_loop_populates_hb_seen_from_demo_heartbeats(connected_bench):
 
 # -- scan range (configurable, persisted) -----------------------------------
 
+def test_the_sdo_timeout_is_the_one_the_bus_uses_and_persists(bench, tmp_path):
+    """The setup page's field showed 500 and changed nothing; the library's
+    300 ms applied. Now it is a setting: 500 ms unless changed, kept per
+    workspace, and handed to every node the bus talks to."""
+    from canopen_bench.bus.canopen_bus import CanopenBus
+    assert bench.snapshot()["sdoTimeoutMs"] == 500
+    bench.dispatch("set_sdo_timeout", {"ms": "800"})
+    assert bench.snapshot()["sdoTimeoutMs"] == 800
+    assert Bench(Db(bench.db.path)).sdo_timeout_ms == 800
+    bench.dispatch("set_sdo_timeout", {"ms": "5"})
+    assert bench.sdo_timeout_ms == 50
+    bus = CanopenBus()
+    bus.sdo_timeout = 0.8
+    import canopen
+    assert bus._node(canopen.Network(), 5).sdo.RESPONSE_TIMEOUT == 0.8
+
+
 def test_set_scan_range_updates_state_snapshot_and_persists(bench):
     bench.dispatch("set_scan_range", {"from": 2, "to": 10})
     assert bench.scan_range == (2, 10)

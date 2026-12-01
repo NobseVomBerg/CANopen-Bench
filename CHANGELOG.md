@@ -218,3 +218,5 @@ commit behind it.
   between columns
 - A client's `GET /mcp` is answered 405 by design; the console line
   after it now says so
+- The Setup page's SDO timeout is what every SDO transfer waits for each
+  answer: 500 ms unless changed, 50 ms to 10 s, kept per workspace

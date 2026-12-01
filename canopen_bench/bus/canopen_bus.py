@@ -313,6 +313,11 @@ class CanopenBus(BusInterface):
         self._ts_win_start = 0.0
         self._ts_bias = 0.0  # what causality had to add on top of the estimate
         self._sdo_sent: dict[int, float] = {}  # node-id → host time of our last SDO request
+        #: how long an SDO transfer waits for each answer, in seconds — the
+        #: setup page's SDO timeout. A transfer that needs longer (an erase
+        #: holds its answer for seconds) lends itself its own
+        #: (_response_timeout); everything else gets this one
+        self.sdo_timeout = 0.5
         self.adapter = ""
         self.bitrate = 500
         self.channel: str | int | None = None  # what the last connect actually opened
@@ -533,7 +538,9 @@ class CanopenBus(BusInterface):
         """
         if node_id not in net:
             net.add_node(node_id)
-        return net[node_id]
+        node = net[node_id]
+        node.sdo.RESPONSE_TIMEOUT = self.sdo_timeout
+        return node
 
     def _try_upload(self, node, index: int, sub: int) -> bytes | None:
         try:
