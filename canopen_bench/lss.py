@@ -143,7 +143,7 @@ def _booted(bootups, timeout: float) -> bool:
 
 def assign(bus, first: int, last: int, known: dict[int, int], timeout: float = 0.01,
            bootup: float = 0.5, stop: Callable[[], bool] = lambda: False,
-           leave_others: bool = False) -> list[Assigned]:
+           leave_others: bool = False, switch: bool = True) -> list[Assigned]:
     """Give every unconfigured slave a node-ID, ``first`` upwards in the
     order the fastscan finds them, which is lowest LSS address first. Each
     one is stored and switched back to waiting, and its boot-up on the new
@@ -152,7 +152,14 @@ def assign(bus, first: int, last: int, known: dict[int, int], timeout: float = 0
 
     With ``leave_others`` the slaves that differ in a known part are not an
     error: they stay unconfigured, and the scan ends with those it found.
-    That is one product at a time on a bus that carries several."""
+    That is one product at a time on a bus that carries several.
+
+    Without ``switch`` nothing is switched back to waiting after the store,
+    and no boot-up is waited for: that is for slaves that leave the
+    configuration at the store by themselves and ignore the switch, which
+    CiA 305 does not have them do. A standard slave scanned this way would
+    stay in configuration and take every further node-ID, so such a scan
+    goes last and names its product."""
     master = LssMaster(bus, timeout)
     done: list[Assigned] = []
     try:
@@ -172,10 +179,11 @@ def assign(bus, first: int, last: int, known: dict[int, int], timeout: float = 0
                 raise LssError(f"more unconfigured devices than node-IDs {first}..{last}")
             master.configure_node_id(node)
             master.store(node)
-            with bus.listen([0x700 + node]) as bootups:
-                master.switch_global(WAITING)
-                if not _booted(bootups, bootup):
-                    raise LssError(f"node {node}: no boot-up within {bootup:g} s of the switch to waiting")
+            if switch:
+                with bus.listen([0x700 + node]) as bootups:
+                    master.switch_global(WAITING)
+                    if not _booted(bootups, bootup):
+                        raise LssError(f"node {node}: no boot-up within {bootup:g} s of the switch to waiting")
             done.append(Assigned(node, address))
             node += 1
         return done
