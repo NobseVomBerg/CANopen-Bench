@@ -5071,12 +5071,18 @@ class Bench:
         promise, and a vendor panel has to be able to replace it rather
         than queue behind it. Among equals the first wins, and plugin
         panels are asked before the core's own (see ``_obj_panels``).
+
+        And a panel for the device's EDS beats one for its name: the EDS
+        says which object dictionary the device has, and a device that
+        went into its bootloader keeps the firmware's name with another
+        one (``_recheck_eds``).
         """
         sel = self.sel_devices
         if not sel:
             return None
         fits = [p for p in self._obj_panels if p.matches(sel[0])]
-        return next((p for p in fits if p.match), None) or (fits[0] if fits else None)
+        ranked = sorted(fits, key=lambda p: (not p.match, "eds" not in p.match))  # stable
+        return ranked[0] if ranked else None
 
     def _panel_open(self, panel, group) -> bool:
         """Whether a box is unfolded. The spec says how it opens the first

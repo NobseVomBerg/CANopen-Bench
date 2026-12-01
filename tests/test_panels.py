@@ -193,6 +193,21 @@ def test_a_panel_that_names_its_devices_beats_the_general_one(tmp_path):
     assert bench.snapshot()["objects"]["panel"]["name"] == "Sample Device"
 
 
+def test_a_panel_for_the_devices_eds_beats_one_for_its_name(tmp_path):
+    """A bootloader answers with its firmware's name and has another object
+    dictionary: the panel for its EDS has to win over the firmware's panel,
+    which takes the device by that name."""
+    fields = 'groups: [{title: A, fields: [{label: Name, obj: "0x1008:00"}]}]'
+    by_name = parse_panel("\n".join(["name: By name", 'match: {name: "dut_*"}', fields]), "name.panel.yaml")
+    by_eds = parse_panel("\n".join(["name: By EDS", 'match: {eds: "boot.eds"}', fields]), "eds.panel.yaml")
+    bench = Bench(Db(tmp_path / "p.db"))
+    bench._obj_panels = [by_name, by_eds]
+    bench.devices = [{"node": 1, "name": "dut_alpha", "eds": "boot.eds", "sel": True}]
+    assert bench._panel().name == "By EDS"
+    bench.devices[0]["eds"] = "firmware.eds"
+    assert bench._panel().name == "By name"
+
+
 def test_no_device_selected_leaves_the_panel_out(tmp_path):
     bench = _bench_with_panel(tmp_path)
     bench.dispatch("dev_toggle", {"node": 1})      # deselected again

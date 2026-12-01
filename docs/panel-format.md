@@ -53,7 +53,10 @@ panels, and the page, are unaffected.
 
 The panel matching the selected device wins. Plugin panels are asked
 before the core's own, so a vendor panel takes its own devices from a
-general-purpose one rather than competing with it.
+general-purpose one rather than competing with it. Where several match, one
+whose `match` names the EDS wins over one that names only the device name:
+the EDS says which object dictionary the device has — a bootloader that
+answers with its firmware's name gets its own panel this way.
 
 ## Group
 
