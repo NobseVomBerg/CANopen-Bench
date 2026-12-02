@@ -11,6 +11,7 @@ adapter-key mapping via the ``extra_backends`` constructor argument.
 """
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections import deque
@@ -23,6 +24,21 @@ import canopen
 
 from .interface import NO_SERIAL, BusInterface, FoundDevice, Frame, SdoResult, pace_frames
 from .socketcan import link_problem
+
+#: what python-can's IXXAT backend raises from recv() while the controller is
+#: past its error warning limit: frames of ours went unacknowledged — every
+#: other node restarting at once, say. The controller keeps working
+_WARNING_LIMIT = "warning limit"
+#: such a warning counts as a lost bus only once nothing has been received
+#: for this long; frames still coming in say the bus is alive
+WARNING_GRACE_S = 5.0
+#: and it is said at most this often: alone on the bus the controller repeats
+#: an unacknowledged frame thousands of times a second, and every repetition
+#: can come back as one more warning
+WARNING_REPEAT_S = 60.0
+# python-can logs each of those error frames at WARNING, which is that many
+# lines on the console; the bench says the warning itself (on_warning)
+logging.getLogger("can.ixxat").setLevel(logging.ERROR)
 
 # app adapter key (canopen_bench.data.ADAPTERS) -> python-can interface name,
 # default channel, and any further keyword arguments that backend needs
@@ -247,6 +263,21 @@ class _TraceListener(can.Listener):
         pass
 
 
+def _check_but_warnings(network: canopen.Network) -> Callable[[], None]:
+    """``Network.check`` that lets a tolerated warning pass. canopen raises
+    the rx thread's last exception again before every send, handled or not,
+    so the next SDO after a warning ``_ErrorListener`` let pass would fail
+    as a lost bus. Anything else still raises."""
+    check = network.check
+
+    def check_but_warnings() -> None:
+        notifier = network.notifier
+        exc = notifier.exception if notifier is not None else None
+        if exc is None or _WARNING_LIMIT not in str(exc).lower():
+            check()
+    return check_but_warnings
+
+
 class _ErrorListener(can.Listener):
     """Turns a dying Notifier rx thread into an automatic disconnect.
 
@@ -257,15 +288,32 @@ class _ErrorListener(can.Listener):
     one, the exception counts as handled and ``report`` (→
     ``CanopenBus._connection_lost``) tears the bus down and tells the
     service layer.
+
+    An error warning is no lost bus. While frames still come in (the last
+    one less than ``WARNING_GRACE_S`` ago) it goes to ``warn``, at most once
+    per ``WARNING_REPEAT_S``, and the bus stays: a download that sends every
+    device into its bootloader at once leaves our frames unacknowledged for
+    a second or two. On a bus that has gone quiet it is reported as lost.
     """
 
-    def __init__(self, report: Callable[[Exception], None]) -> None:
+    def __init__(self, report: Callable[[Exception], None],
+                 warn: Callable[[Exception], None] | None = None) -> None:
         self._report = report
+        self._warn = warn
+        self._last_rx = time.monotonic()
+        self._warned_at = -WARNING_REPEAT_S
 
     def on_message_received(self, msg: can.Message) -> None:
-        pass
+        self._last_rx = time.monotonic()
 
     def on_error(self, exc: Exception) -> None:
+        now = time.monotonic()
+        if (self._warn is not None and _WARNING_LIMIT in str(exc).lower()
+                and now - self._last_rx < WARNING_GRACE_S):
+            if now - self._warned_at >= WARNING_REPEAT_S:
+                self._warned_at = now
+                self._warn(exc)
+            return
         self._report(exc)
         # recv() on a dead port raises instantly, so until the teardown
         # thread stops the Notifier its rx loop would spin at full CPU
@@ -411,7 +459,8 @@ class CanopenBus(BusInterface):
         Notifier: the trace feed plus the error listener that turns a dead
         interface into an automatic disconnect."""
         self._install_trace(network)
-        network.listeners.append(_ErrorListener(self._connection_lost))
+        network.listeners.append(_ErrorListener(self._connection_lost, self._warning))
+        network.check = _check_but_warnings(network)
 
     def _install_trace(self, network: canopen.Network) -> None:
         """Wire the trace monitor into a network: the RX listener (must be
@@ -453,6 +502,13 @@ class CanopenBus(BusInterface):
         network = self._detach()
         if network is not None:
             _shutdown_network(network)
+
+    def _warning(self, exc: Exception) -> None:
+        """Past the error warning limit while frames still come in: said,
+        and the bus stays (``_ErrorListener``). From the rx thread."""
+        on_warning = self.on_warning
+        if on_warning is not None:
+            on_warning(str(exc).strip() or type(exc).__name__)
 
     def _connection_lost(self, exc: Exception) -> None:
         """The interface vanished mid-session (adapter unplugged, driver

@@ -200,6 +200,14 @@ def test_bus_lost_when_never_connected_is_silent(bench):
 def test_bus_lost_callback_registered_on_both_buses(bench):
     assert bench._hw_bus.on_lost == bench._on_bus_lost
     assert bench._demo_bus.on_lost == bench._on_bus_lost
+    assert bench._hw_bus.on_warning == bench._on_bus_warning
+
+
+def test_an_error_warning_is_said_and_keeps_the_devices(connected_bench):
+    connected_bench._on_bus_warning("Error warning limit exceeded")
+    assert connected_bench.connected and len(connected_bench.devices) == 3
+    last = connected_bench.logs[-1]["msg"]
+    assert "Error warning limit exceeded" in last and "the connection stays" in last
 
 
 def test_connect_failure_leaves_tool_disconnected(tmp_path):

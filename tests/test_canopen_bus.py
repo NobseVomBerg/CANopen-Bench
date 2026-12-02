@@ -302,6 +302,47 @@ def test_rx_error_auto_disconnects_and_reports(master):
     master.disconnect()  # must not raise
 
 
+def test_an_error_warning_while_frames_come_in_keeps_the_bus(master):
+    """Every other node restarting at once leaves our frames unacknowledged,
+    and the IXXAT backend raises "Error warning limit exceeded" from recv,
+    once per frame it repeats. While frames still come in that is said once,
+    and the bus stays."""
+    lost = threading.Event()
+    warned: list[str] = []
+    master.on_lost = lambda reason: lost.set()
+    master.on_warning = warned.append
+    real_recv = master.network.bus.recv
+    calls = {"n": 0}
+
+    def warning_three_times(timeout=None):
+        calls["n"] += 1
+        if calls["n"] <= 3:
+            raise can.CanOperationError("Error warning limit exceeded")
+        return real_recv(timeout)
+    master.network.bus.recv = warning_three_times
+
+    deadline = time.monotonic() + 5
+    while calls["n"] <= 3 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert calls["n"] > 3, "the rx thread stopped at the warning"
+    assert not lost.is_set() and master.network is not None
+    assert warned == ["Error warning limit exceeded"]
+    assert master.sdo_read(SLAVE_NODE_ID, "0x1018", "01").ok
+
+
+def test_an_error_warning_on_a_quiet_bus_is_a_lost_bus(master, monkeypatch):
+    import canopen_bench.bus.canopen_bus as canopen_bus
+    monkeypatch.setattr(canopen_bus, "WARNING_GRACE_S", 0.0)
+    lost = threading.Event()
+    master.on_lost = lambda reason: lost.set()
+
+    def warning(timeout=None):
+        raise can.CanOperationError("Error warning limit exceeded")
+    master.network.bus.recv = warning
+    assert lost.wait(5), "on_lost callback did not fire within 5s"
+    assert master.network is None
+
+
 def test_sdo_send_error_returns_connection_lost(master, monkeypatch):
     monkeypatch.setattr(cb, "_TX_GIVE_UP_S", 0.05)  # refused for good, not full
     lost = threading.Event()
