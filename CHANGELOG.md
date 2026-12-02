@@ -47,10 +47,14 @@ commit behind it.
   line that fixes it. Run against `vcan` in CI; on a device it has
   connected with a CPC-USB through `ems_usb`, with nothing else on the
   bus, so no frame has gone either way yet
-- A disturbed bus is connected again by itself: after an error warning
-  limit, bus-off, overrun or a bus coupling error the bench reconnects
-  after 1, 2, 5, 10 and 20 s and scans the devices it had. An unplugged
-  adapter still only disconnects
+- A disturbed bus is connected again by itself: after bus-off, overrun,
+  a bus coupling error or an error warning limit on a bus that has gone
+  quiet, the bench reconnects after 1, 2, 5, 10 and 20 s and scans the
+  devices it had. An unplugged adapter still only disconnects
+- An error warning limit while frames still come in keeps the
+  connection and is said in the log, at most once a minute: the bench's
+  frames went unacknowledged for a moment, as while every device
+  restarts at once
 - CPC-USB/ARM7 support comes with the install from 1.0.171:
   `canopen-bench` depends on `cob-cpcusb`
 - A remote-controllable lab power supply on a serial port, set from the

@@ -92,6 +92,9 @@ class BusInterface(ABC):
     # background thread — after it detected that the interface vanished
     # mid-session (adapter unplugged, driver gone) and tore itself down.
     on_lost: Callable[[str], None] | None = None
+    # Set by the service layer too: the controller is past its error warning
+    # limit while frames still come in, and the bus stays (CanopenBus)
+    on_warning: Callable[[str], None] | None = None
 
     def bus_state(self) -> str:
         """Controller health: "active" | "passive" | "error"; "" = unknown.

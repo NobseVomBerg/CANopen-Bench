@@ -144,6 +144,17 @@ als HTTP 500). Jetzt:
    Verbinden, Trennen oder Adapterwechsel von Hand bricht ein wartendes
    Neuverbinden ab. Ein abgebrochener Test oder Download startet nicht
    von selbst neu.
+6. **[umgesetzt]** Ein Error Warning Limit ist kein verlorener Bus,
+   solange noch Frames ankommen: Es heißt nur, dass Frames der Bench eine
+   Weile niemand quittiert hat — etwa wenn alle Geräte zugleich neu
+   starten, beim Download in den Bootloader. Kam der letzte Frame vor
+   weniger als 5 s (`WARNING_GRACE_S` in `bus/canopen_bus.py`), bleibt die
+   Verbindung, und das Log sagt es höchstens einmal pro Minute: `BUS
+   Error warning limit exceeded — frames went unacknowledged for a
+   moment; the connection stays`. Ist der Bus länger stumm, gilt Punkt 5.
+   Die Warnungen, die python-can für jeden Fehler-Frame des IXXAT
+   ausgibt, sind stummgeschaltet — allein am Bus wären das tausende Zeilen
+   pro Sekunde auf der Konsole.
 
 ## Timing und Timeouts
 

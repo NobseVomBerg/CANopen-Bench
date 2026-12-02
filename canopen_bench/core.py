@@ -1200,6 +1200,7 @@ class Bench:
         # their worker threads; the captured loop gets us back on the loop
         self._loop: asyncio.AbstractEventLoop | None = None
         self._hw_bus.on_lost = self._on_bus_lost
+        self._hw_bus.on_warning = self._on_bus_warning
         self._demo_bus.on_lost = self._on_bus_lost
 
         # --- live state ---------------------------------------------------
@@ -1590,6 +1591,21 @@ class Bench:
             self._loop = asyncio.get_running_loop()
         except RuntimeError:  # sync context (tests): lost-callbacks apply directly
             pass
+
+    def _on_bus_warning(self, reason: str) -> None:
+        """The controller is past its error warning limit while frames still
+        come in: frames of ours went unacknowledged for a moment, as while
+        every device restarts at once. Said, at most once a minute
+        (CanopenBus); the connection stays. From the rx thread."""
+        msg = f"BUS  {reason} — frames went unacknowledged for a moment; the connection stays"
+        loop = self._loop
+        if loop is not None and loop.is_running():
+            try:
+                loop.call_soon_threadsafe(self.log, msg)
+                return
+            except RuntimeError:  # loop closed between check and call (shutdown race)
+                pass
+        self.log(msg)
 
     def _on_bus_lost(self, reason: str) -> None:
         """A bus backend detected that the interface vanished mid-session
