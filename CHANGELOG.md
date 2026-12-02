@@ -222,3 +222,6 @@ commit behind it.
   after it now says so
 - The Setup page's SDO timeout is what every SDO transfer waits for each
   answer: 500 ms unless changed, 50 ms to 10 s, kept per workspace
+- A bus the bench connects again by itself comes back with the devices
+  ticked that were ticked before, where the same serial number answers
+  on the node
