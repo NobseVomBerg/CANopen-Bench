@@ -121,6 +121,36 @@ def test_a_disturbed_bus_is_connected_again_and_scanned(connected_bench, monkeyp
     assert any("reconnecting in" in m for m in said)
 
 
+def test_the_ticked_devices_are_ticked_again_after_a_reconnect(connected_bench, monkeypatch):
+    """Devices jumping into their bootloader during a download can push the
+    adapter past its error warning limit. The bench reconnects and scans;
+    the devices ticked before are ticked again, or the download page ends
+    with no device and a grey Start button. Another device on a ticked
+    node is not."""
+    import dataclasses
+
+    import canopen_bench.core as core
+    monkeypatch.setattr(core, "RECONNECT_DELAYS_S", (0.01, 0.01))
+    bench = connected_bench
+    bench.dispatch("dev_toggle", {"node": 2})
+    bench.dispatch("dev_toggle", {"node": 3})
+    real_scan = bench._demo_bus.scan
+
+    def another_device_on_node_3(node_from, node_to):
+        return [dataclasses.replace(f, sn="269999") if f.node == 3 else f
+                for f in real_scan(node_from, node_to)]
+    monkeypatch.setattr(bench._demo_bus, "scan", another_device_on_node_3)
+
+    async def go():
+        bench._on_bus_lost("Error warning limit exceeded")
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if bench.connected and bench.devices:
+                break
+    asyncio.run(go())
+    assert [d["node"] for d in bench.devices if d["sel"]] == [2]
+
+
 def test_an_unplugged_adapter_is_not_connected_again(connected_bench):
     async def go():
         connected_bench._on_bus_lost("function canControlGetStatus failed")

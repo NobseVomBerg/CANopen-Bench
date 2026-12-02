@@ -1230,6 +1230,9 @@ class Bench:
             self._hw_bus.sdo_timeout = self.sdo_timeout_ms / 1000
         self.browse: dict | None = None  # directory-picker state while the modal is open
         self.devices: list[dict] = []
+        #: node → serial number of the devices ticked when the bus was lost;
+        #: the next scan ticks them again (_apply_scan)
+        self._sel_before_loss: dict[int, str] = {}
         self.emcy_new = 0
         #: every EMCY seen since the last emcy_clear, as
         #: (node, error code, error register, manufacturer bytes) — what a
@@ -1606,6 +1609,8 @@ class Bench:
         if not self.connected:  # already disconnected — nothing to do, no duplicate log
             return
         had_devices = bool(self.devices)
+        if had_devices:  # a loss before the rescan found anything keeps the earlier ticks
+            self._sel_before_loss = {d["node"]: d["sn"] for d in self.devices if d["sel"]}
         self._stop_cyclic()
         self.connected = False
         self.devices = []
@@ -2685,11 +2690,19 @@ class Bench:
             self._changed()
 
     def _apply_scan(self, bus: BusInterface, results: list[tuple]) -> None:
+        """The devices found, each keeping its tick. After a lost bus the list
+        is empty, so the ticks come from before the loss: a download that sent
+        the devices into their bootloader could push the adapter past its error
+        warning limit, and the page then ended with no device and a grey Start
+        button. A device ticked then is ticked again where the same serial
+        number answers on its node."""
         prev = {d["node"]: d for d in self.devices}
+        lost, self._sel_before_loss = self._sel_before_loss, {}
         devices: list[dict] = []
         for f, entry, variant in results:
+            sel = prev[f.node]["sel"] if f.node in prev else f.node in lost and lost[f.node] == f.sn
             devices.append({"node": f.node, "name": f.name, "nmt": f.nmt,
-                            "sel": prev.get(f.node, {}).get("sel", False),
+                            "sel": sel,
                             "cmds": prev.get(f.node, {}).get("cmds", {}),
                             "fw": f.fw, "sn": f.sn, "variant": variant,
                             "ident": f.identity,
