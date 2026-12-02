@@ -3,7 +3,7 @@
 ## Zweck und Auslöser
 
 Aufbau und Abbau der Verbindung zum CAN-Adapter. Erst danach sind Scan,
-SDO/NMT und Trace möglich — das Tool startet grundsätzlich offline.
+SDO/NMT und Trace möglich, das Tool startet grundsätzlich offline.
 
 - Auslöser: Setup-Seite „connect"-Button → `act_connect_toggle`
   (`core.py`), außerdem `act_set_bitrate` (Bitrate-Änderung bei laufender
@@ -70,8 +70,7 @@ UI → `Bench.act_connect_toggle` → `CanopenBus.connect`
 6. **[Ist]** Ist der Autosave des Trace eingeschaltet (Chip auf der
    Trace-Seite, Einstellung persistent), beginnt mit dem **ersten Frame**
    nach dem Verbinden ein neues Segment `traces/auto_*.jsonl` — eine
-   Datei pro Verbindung. Offline entsteht keine: es kommt ja nichts an,
-   und eine leere Datei würde nur verwischen, wo die Lücke liegt.
+   Datei pro Verbindung. Offline entsteht keine Datei.
    Beim Öffnen wird aufgeräumt: Segmente älter als 14 Tage
    (`AUTOSAVE_KEEP_DAYS`) fallen weg, und solange weniger als 2 GB frei
    sind (`AUTOSAVE_FREE_BYTES`) auch jüngere, das älteste zuerst. Das
