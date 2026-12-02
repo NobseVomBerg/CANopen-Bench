@@ -90,6 +90,27 @@ def test_devices_with_another_product_can_be_left_for_a_scan_of_their_own(bus):
     assert [dev.node for dev in rest] == [3] and bus.unconfigured() == 0
 
 
+def test_a_slave_that_leaves_configuration_at_the_store_gets_no_switch(bus, monkeypatch):
+    """Some slaves leave the configuration by themselves when they store
+    and ignore the switch back to waiting. Scanned with ``switch=False``
+    each still gets its own node-ID: nothing goes out between the store and
+    the next scan, and no boot-up is asked for."""
+    real = bus._lss_request
+
+    def store_leaves_configuration(data):
+        real(data)
+        if data[0] == lsslib.STORE:
+            for slave in [s for s in bus._lss if s["config"]]:
+                bus._lss.remove(slave)
+                bus._activate(slave, slave["pending"])
+    monkeypatch.setattr(bus, "_lss_request", store_leaves_configuration)
+    found = lsslib.assign(bus, 1, 20, {}, FAST, switch=False)
+    assert [dev.node for dev in found] == [1, 2, 3] and bus.device_nodes() == [1, 2, 3]
+    order = [bytes.fromhex(f.data)[0] for f in bus._sdo_frames
+             if f.direction == "TX" and f.cob_id == "0x7E5" and not f.data.startswith("51")]
+    assert order == [0x04] + [0x11, 0x17] * 3
+
+
 def test_more_devices_than_node_ids_fail_and_leave_the_rest_waiting(bus):
     with pytest.raises(lsslib.LssError, match=r"more unconfigured devices than node-IDs 1\.\.2"):
         lsslib.assign(bus, 1, 2, {}, FAST)
