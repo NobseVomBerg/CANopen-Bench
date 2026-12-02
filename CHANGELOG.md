@@ -120,7 +120,9 @@ commit behind it.
   reports, and an overview by hardware variant over the last days
 - LSS: `lss_assign` and `lss_fastscan` (CiA 305). A fastscan takes
   `expect:` for the count, and `others: leave` lets a procedure address
-  a bus with several products one product at a time
+  a bus with several products one product at a time. With
+  `switch: false` it addresses slaves that leave the configuration at
+  the store and ignore the switch back to waiting
 - `expect_no_frame {cob, timeout}`: no frame on that COB-ID for so long
 - `wait_for` can keep what it heard (`value_into: Rn`), and `wait` can
   take its length from a register (`{ms: Rn}`)
@@ -218,3 +220,5 @@ commit behind it.
   between columns
 - A client's `GET /mcp` is answered 405 by design; the console line
   after it now says so
+- The Setup page's SDO timeout is what every SDO transfer waits for each
+  answer: 500 ms unless changed, 50 ms to 10 s, kept per workspace

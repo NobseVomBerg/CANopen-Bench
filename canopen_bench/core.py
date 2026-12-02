@@ -1221,6 +1221,13 @@ class Bench:
         self.own_node_id: int = int(db.get("own_node_id", 127))
         sr = db.get("scan_range", [1, 127])
         self.scan_range: tuple[int, int] = (int(sr[0]), int(sr[1]))
+        #: the setup page's SDO timeout, in ms. It used to be a field that
+        #: showed 500 and changed nothing, while the library's own 300 ms
+        #: applied — short for a device that answers some objects only
+        #: after an internal transfer of its own
+        self.sdo_timeout_ms: int = int(db.get("sdo_timeout_ms", 500))
+        if hasattr(self._hw_bus, "sdo_timeout"):
+            self._hw_bus.sdo_timeout = self.sdo_timeout_ms / 1000
         self.browse: dict | None = None  # directory-picker state while the modal is open
         self.devices: list[dict] = []
         self.emcy_new = 0
@@ -3342,6 +3349,20 @@ class Bench:
         self.own_node_id = node_id
         self.db.set("own_node_id", node_id)
         self.log(f"CFG  tool's own node-ID set to {node_id:02d}")
+
+    def act_set_sdo_timeout(self, p: dict) -> None:
+        """How long an SDO transfer waits for each answer — 50 ms to 10 s.
+        Applies from the next transfer on, to every device."""
+        try:
+            ms = int(str(p["ms"]).strip(), 0)
+        except (KeyError, TypeError, ValueError):
+            return
+        ms = max(50, min(10000, ms))
+        self.sdo_timeout_ms = ms
+        self.db.set("sdo_timeout_ms", ms)
+        if hasattr(self._hw_bus, "sdo_timeout"):
+            self._hw_bus.sdo_timeout = ms / 1000
+        self.log(f"CFG  SDO timeout set to {ms} ms")
 
     def act_set_scan_range(self, p: dict) -> None:
         try:
@@ -8400,6 +8421,7 @@ class Bench:
             "channelList": self.channel_list,
             "ownNodeId": self.own_node_id,
             "scanRange": list(self.scan_range),
+            "sdoTimeoutMs": self.sdo_timeout_ms,
             "browse": self.browse,
             "adapters": self.adapter_cards,
             "ext": {
