@@ -238,6 +238,15 @@ class DevicePanel:
         EDS assigned."""
         return False
 
+    def shown(self, bench, dev: dict) -> None:
+        """``dev`` has just become the device the panels show: a click in
+        the device list picked it, or let go of the one shown before it. A
+        panel that mirrors something the device changes by itself (a
+        display, say) may read it here, once, rather than draw what was
+        last known of it. Most panels do nothing. Called on the event loop,
+        inside the click: start a read with ``bench.spawn``, do not wait
+        for it here."""
+
     def render(self, bench, dev: dict) -> dict | None:
         """The panel contents for the current snapshot, or None to show
         nothing this tick. Keys, all optional:
