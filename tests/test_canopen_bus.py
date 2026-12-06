@@ -180,6 +180,80 @@ def test_scan_respects_node_range(master, monkeypatch):
     assert found == []
 
 
+def _refusing_server(bus, node, after_segments, code, stop):
+    """A segmented-download server that takes the initiate and a few segments and then aborts —
+    a bootloader refusing an image header — and answers whatever comes after that with
+    0x05040001, the way a server done with the transfer does. ``bus`` is opened by the caller,
+    before the client sends anything: a virtual bus delivers only to those already on it."""
+
+    def reply(data):
+        bus.send(can.Message(arbitration_id=0x580 + node, data=bytes(data).ljust(8, b"\0"),
+                             is_extended_id=False))
+    segments, over = 0, False
+    try:
+        while not stop.is_set():
+            msg = bus.recv(timeout=0.05)
+            if msg is None or msg.arbitration_id != 0x600 + node:
+                continue
+            command = msg.data[0] >> 5
+            if over or command not in (0, 1):
+                reply(b"\x80" + bytes(msg.data[1:4]) + (0x05040001).to_bytes(4, "little"))
+            elif command == 1:                       # initiate download
+                reply(b"\x60" + bytes(msg.data[1:4]))
+            else:                                    # a segment
+                segments += 1
+                if segments >= after_segments:
+                    over = True
+                    reply(b"\x80\x50\x1f\x01" + code.to_bytes(4, "little"))
+                else:
+                    reply(bytes([0x20 | msg.data[0] & 0x10]))
+    finally:
+        bus.shutdown()
+
+
+def test_a_download_reports_the_abort_the_server_ended_it_with(channel):
+    """Not the one python-canopen raises last: leaving the stream sends one more segment,
+    and the server answers that with an abort of its own."""
+    stop = threading.Event()
+    wire = can.Bus(interface="virtual", channel=channel, receive_own_messages=False)
+    server = threading.Thread(target=_refusing_server, args=(wire, 7, 3, 0x08000020, stop),
+                              daemon=True)
+    server.start()
+    bus = CanopenBus(extra_backends={"sim": ("virtual", channel)})
+    bus.connect("sim", 500)
+    try:
+        res = bus.sdo_download(7, "0x1F50", "01", bytes(range(256)) * 8)
+    finally:
+        bus.disconnect()
+        stop.set()
+        server.join(timeout=2)
+    assert not res.ok and res.abort.startswith("0x08000020"), res.abort
+
+
+def test_identify_reads_one_node_the_way_the_scan_does(master):
+    found = master.identify(SLAVE_NODE_ID)
+    assert (found.node, found.name, found.fw, found.sn, found.identity) == \
+        (SLAVE_NODE_ID, "TestDevice", "1.2.3", "0xDEADBEEF", "0xABCD·0x1234")
+
+
+def test_identify_reads_what_the_device_answers_now(master, slave):
+    _, node = slave
+    node.sdo[0x1018][2].raw = 0x1235          # its bootloader, under a product code of its own
+    node.sdo[0x100A].raw = "0.4.0"
+    found = master.identify(SLAVE_NODE_ID)
+    assert (found.identity, found.fw) == ("0xABCD·0x1235", "0.4.0")
+
+
+def test_identify_asks_a_silent_node_for_its_identity_and_nothing_else(master, monkeypatch):
+    asked = []
+    real = master._try_upload
+    monkeypatch.setattr(master, "_try_upload",
+                        lambda node, index, sub: asked.append((index, sub)) or real(node, index, sub))
+    master.sdo_timeout = 0.05
+    assert master.identify(SLAVE_NODE_ID + 1) is None
+    assert asked == [(0x1018, 1)]
+
+
 def test_poll_frames_observes_sdo_traffic(master):
     # RX comes from the Notifier listener; our own TX (which no adapter
     # echoes back) is mirrored into the trace by the send hook.

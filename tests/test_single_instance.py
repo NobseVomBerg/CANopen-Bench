@@ -49,16 +49,19 @@ def test_takeover_stops_the_holder_and_claims_the_folder(tmp_path):
     code = textwrap.dedent(f"""
         from pathlib import Path
         from canopen_bench.__main__ import claim_data_folder
-        import time
+        import os, time
         assert claim_data_folder(Path(r"{root}")) is None
-        print("held", flush=True)
+        print(os.getpid(), flush=True)
         time.sleep(60)
     """)
     holder = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
     try:
-        assert holder.stdout.readline().strip() == "held"
-        assert claim_data_folder(root) == holder.pid
-        assert take_over(root, holder.pid) is True
+        # the pid of the process that holds the folder, as it says itself:
+        # not always the one Popen started — a venv's python.exe on Windows
+        # is a launcher that runs the interpreter as a child of its own
+        pid = int(holder.stdout.readline())
+        assert claim_data_folder(root) == pid
+        assert take_over(root, pid) is True
         assert holder.wait(timeout=5) is not None
     finally:
         if holder.poll() is None:

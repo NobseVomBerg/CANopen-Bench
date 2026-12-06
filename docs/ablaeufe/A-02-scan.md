@@ -111,6 +111,36 @@ schaltet ihn in der Anzeige aus — was solch ein Befehl einschaltet,
 liegt im RAM des Geräts. Abschluss-Log
 `SCAN done — N devices found, EDS auto-assigned`, Snapshot-Push.
 
+### Nach dem Scan — ein Boot-up [Ist]
+
+Ein Gerät, das neu startet, kann danach etwas anderes sein: sein
+Bootloader, mit derselben Identity oder mit eigenem Product-Code; nach
+einem Download eine andere Firmware; nach einem Aus- und Einschalten ein
+anderes Gerät auf derselben Node-ID. Deshalb liest die Bench ein
+bekanntes Gerät nach seinem Boot-up neu (`_recheck_eds`,
+`BusInterface.identify`):
+
+- erst nach `EDS_RECHECK_S` (1 s), damit das Gerät sich gefangen hat, und
+  nicht, solange ein Download, ein Testlauf, ein Scan, ein Adressierlauf
+  oder ein Fertigungsablauf mit den Geräten spricht — die Lesezugriffe
+  kämen deren SDO-Transfers in die Quere; gelesen wird danach;
+- ein Gerät je Tick: Ein Reset des ganzen Busses lässt alle Geräte
+  zugleich booten, und alle auf einmal zu lesen hielte den Tick an;
+- gelesen wird wie in Phase 3, die Identity zuerst. Antwortet sie nicht,
+  bleibt der Eintrag, wie er ist (ein Timeout statt fünf).
+
+Antwortet das Gerät mit einer **anderen Identity**, bekommt es die EDS
+dieser Identity (Log `EDS  node NN ⇒ <datei> (identity <identity>, after
+its boot-up)`) oder `—` (`… answers as <identity> after its boot-up — no
+active EDS match`); Name, FW-Version und Seriennummer folgen der neuen
+Antwort. Bei **gleicher Identity** behalten Objekte, die diesmal nicht
+antworten, den Wert des Scans; eine neue FW-Version wird geloggt
+(`DEV  node NN runs <neu> now, was <alt>`), eine andere Seriennummer
+ebenfalls (`… is another device after its boot-up`) — die Objekttabelle
+zeigt dann die gespeicherten Werte des anderen Geräts. Zustands-Zeilen
+(`when`, gleiche Identity) werden wie beim Scan gelesen. Neue Node-IDs
+findet nur ein Scan.
+
 ## Timing und Timeouts
 
 | Größe | Wert | Quelle |

@@ -64,8 +64,11 @@ commit behind it.
 
 - EDS registry with identity matching (0x1018). A row can also be for a
   state of a device (`when: {index, sub, value}`): a bootloader that
-  answers with the firmware's identity gets its own EDS, also after a
-  boot-up without a scan by hand
+  answers with the firmware's identity gets its own EDS
+- A device that boots up is read again the way the scan read it, once
+  nothing else talks to it: a bootloader under a product code of its own
+  gets the EDS of that identity, a device on new firmware shows the new
+  version, and another unit on the node-ID brings its own values
 - Devices box: node, name, badges and NMT state in fixed columns; the
   name's tooltip gives the full name, the variant and the object it was
   read from, the EDS file and the serial number
@@ -148,6 +151,9 @@ commit behind it.
 - `bus.send_frames`: a burst of frames on one COB-ID, as fast as the
   adapter takes them, with an optional exact gap — what a PDO firmware
   download sends its blocks with
+- `bus.sdo_download` reports the abort a device ended the transfer with —
+  a bootloader refusing an image header says why, rather than the abort
+  it gives the segment python-canopen sends while closing the stream
 
 #### MCP server
 
