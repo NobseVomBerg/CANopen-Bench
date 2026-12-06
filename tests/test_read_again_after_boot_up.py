@@ -100,6 +100,13 @@ def test_a_bootloader_with_a_product_code_of_its_own_gets_its_own_eds(bench):
     assert (dev["ident"], dev["eds"], dev["fw"]) == (ident, firmware, "1.0.0-demo")
 
 
+def test_a_hook_tells_its_devices_by_the_row_they_were_made_from(bench):
+    first, last = bench.devices[0], bench.devices[-1]
+    assert bench._demo_bus.profile(first["node"])["file"] == first["eds"]
+    assert bench._demo_bus.profile(last["node"])["ident"] == last["ident"]
+    assert bench._demo_bus.profile(99) is None
+
+
 def test_a_new_identity_without_a_row_has_no_eds(bench):
     bench.db.eds_set_enabled("Boot.eds", False)
     node = bench.devices[0]["node"]

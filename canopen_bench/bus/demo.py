@@ -405,6 +405,14 @@ class EdsDemoBus(BusInterface):
     def device_nodes(self) -> list[int]:
         return sorted(self._devices)
 
+    def profile(self, node: int) -> dict | None:
+        """The registry row this demo device was made from (``file``,
+        ``dev``, ``ident`` …), or None for a node that is not one. How a
+        hook tells its own family's devices from the others: every device
+        on the demo bus answers through the same hooks."""
+        dev = self._devices.get(node)
+        return dict(dev["entry"]) if dev is not None else None
+
     # -- LSS slaves (CiA 305) --------------------------------------------------
     # A device that dropped its node-ID leaves the bus (no heartbeat, no SDO)
     # and waits as an LSS slave: a fastscan finds it by its LSS address, it

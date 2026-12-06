@@ -418,7 +418,10 @@ protocol that speaks SDO. Those three are asked before the EDS store is
 and answer `None` for anything that is not theirs, so a hook can serve
 objects no EDS describes — a bootloader's do not exist until it is
 running — and leave every other object to the demo device. With one of
-those a firmware download runs end to end without hardware. For a public,
+those a firmware download runs end to end without hardware. Every device
+on the demo bus answers through the same hooks, so a hook asks
+`bus.profile(node)` — the registry row the device was made from — and
+acts on its own family's devices only. For a public,
 worked example of a plugin package — python-can driver plus adapter
 card, entry points, tests — see
 [`plugins/cob-cpcusb/`](../plugins/cob-cpcusb/) (MIT) in this

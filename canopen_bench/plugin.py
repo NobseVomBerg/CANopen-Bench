@@ -60,7 +60,7 @@ class DemoHook:
     """Simulates the device side of a vendor protocol on the demo bus, so
     vendor flows can run hardware-free. Hooks receive the ``EdsDemoBus``
     instance and use its small simulation API (``queue_raw``, ``renumber``,
-    ``device_nodes``, ``set_nmt``, ``emit_emcy``, ``session``)."""
+    ``device_nodes``, ``profile``, ``set_nmt``, ``emit_emcy``, ``session``)."""
 
     name = "unnamed"
 
