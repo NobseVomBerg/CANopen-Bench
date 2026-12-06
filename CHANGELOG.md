@@ -151,6 +151,9 @@ commit behind it.
 - `bus.send_frames`: a burst of frames on one COB-ID, as fast as the
   adapter takes them, with an optional exact gap — what a PDO firmware
   download sends its blocks with
+- `bus.sdo_download` reports the abort a device ended the transfer with —
+  a bootloader refusing an image header says why, rather than the abort
+  it gives the segment python-canopen sends while closing the stream
 
 #### MCP server
 

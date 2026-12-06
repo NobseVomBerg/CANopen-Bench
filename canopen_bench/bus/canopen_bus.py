@@ -155,6 +155,22 @@ def _bytes_to_hex(data: bytes) -> str:
     return "0x" + format(int.from_bytes(data, "little"), f"0{len(data) * 2}X")
 
 
+def _first_abort(exc: canopen.SdoAbortedError) -> canopen.SdoAbortedError:
+    """The abort a download really ended with.
+
+    A server that aborts halfway — a bootloader refusing an image header — leaves the stream
+    unfinished, and leaving it closes it: the buffer is flushed and an unfinished segmented
+    download gets one more segment. The server, done with the transfer, answers that with an
+    abort of its own (0x05040001, unknown command), and python-canopen raises that one in
+    place of the first. The first is still on the chain, and it is the one that says why."""
+    first, seen = exc, exc.__context__
+    while seen is not None:
+        if isinstance(seen, canopen.SdoAbortedError):
+            first = seen
+        seen = seen.__context__
+    return first
+
+
 def _abort_text(exc: canopen.SdoAbortedError) -> str:
     text = canopen.SdoAbortedError.CODES.get(exc.code, "")
     return f"0x{exc.code:08X}" + (f" {text}" if text else "")
@@ -760,7 +776,7 @@ class CanopenBus(BusInterface):
                             cancelled = True
                             break
         except canopen.SdoAbortedError as exc:
-            return failed(_abort_text(exc))
+            return failed(_abort_text(_first_abort(exc)))
         except canopen.SdoCommunicationError:
             return failed("0x05040000 timeout")
         except (can.CanError, OSError, RuntimeError) as exc:
