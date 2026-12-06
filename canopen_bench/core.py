@@ -90,8 +90,8 @@ BASE_EDS = Path(__file__).resolve().parent / "seed" / "CiA301Base.eds"
 
 TICK_S = 0.8
 SCAN_DELAY_S = 1.1
-#: how long after a device's boot-up its EDS is looked at again
-#: (``_recheck_eds``): a D3 sends a second boot-up 0.6 s after the first,
+#: how long after a device's boot-up it is read again and its EDS looked
+#: at (``_recheck_eds``): a D3 sends a second boot-up 0.6 s after the first,
 #: once its controller has restarted, and answers nothing in between
 EDS_RECHECK_S = 1.0
 #: how often what the bus carried past is written to the workspace
@@ -1859,9 +1859,10 @@ class Bench:
             # a boot-up: the heartbeat's COB-ID, one byte 00 — the device has
             # just started, whatever made it
             self._forget_dev_cmds(node, "the device restarted")
-            dev = next((d for d in self.devices if d["node"] == node), None)
-            if dev and normalize_identity(dev.get("ident", "")) in self._eds_states():
-                # it may have started into another state: its bootloader
+            if any(d["node"] == node for d in self.devices):
+                # and it may have started as something else — its
+                # bootloader, another firmware, another unit: read again
+                # once it has settled (_recheck_eds)
                 self._eds_recheck[node] = time.monotonic() + EDS_RECHECK_S
         state = HB_STATE.get(data)
         if state is None:
@@ -4060,19 +4061,28 @@ class Bench:
         return by_ident.get(key)
 
     def _recheck_eds(self) -> None:
-        """After a boot-up: is the device still in the state its EDS is for?
+        """After a boot-up: is the device still what the scan found?
 
-        A device that went into its bootloader answers with the same
-        identity and another object dictionary — the firmware's EDS would
-        offer objects that are not there. Looked at once the device has
-        settled (EDS_RECHECK_S) and only where its identity has state rows.
+        A device that restarts may come back as something else. Its
+        bootloader answers either with the firmware's identity and another
+        object dictionary — a state row (``when``) tells those two apart —
+        or under a product code of its own. After a download it runs
+        another firmware, and across a power cycle another unit can take
+        the node-ID. So the device is read again the way the scan reads it,
+        once it has settled (EDS_RECHECK_S), and its entry follows what it
+        answers now (``_read_again``).
 
-        Not while a download, a run, a scan or a production flow talks to
-        the devices: the read would race their own SDO transfers, and they
-        put devices through their bootloader on purpose. It waits for them
-        and then sees the state they left the device in."""
+        Not while a download, a run, a scan, an addressing run or a
+        production flow talks to the devices: the reads would race their
+        own SDO transfers, and they put devices through their bootloader on
+        purpose. It waits for them and then sees the state they left the
+        device in.
+
+        One device per tick. A reset of the whole bus has every device boot
+        at once, and reading them all in one go would hold the tick loop —
+        trace, heartbeat watch, the page — for as long as that takes."""
         if not self._eds_recheck or self.swdl_run or self.running or self.scan_busy \
-                or self._production_running():
+                or self.teach is not None or self._production_running():
             return
         now = time.monotonic()
         for node, due in list(self._eds_recheck.items()):
@@ -4082,14 +4092,66 @@ class Bench:
             dev = next((d for d in self.devices if d["node"] == node), None)
             if dev is None or not self.connected:
                 continue
-            entry = self._eds_for(node, dev.get("ident", ""))
-            if entry is None or entry["file"] == dev["eds"]:
-                continue
+            self._read_again(dev)
+            return
+
+    def _read_again(self, dev: dict) -> None:
+        """Bring one device's entry up to what it answers now: the scan's
+        reading (``bus.identify``) and the EDS that goes with it.
+
+        An optional object that does not answer this time keeps what the
+        scan read, unless the identity changed — then that reading belongs
+        to what the device was. A device that does not answer its identity,
+        or a bus that cannot ask, keeps the identity the scan found; its
+        state rows are read all the same."""
+        node = dev["node"]
+        found = self.bus.identify(node)
+        before = dict(dev)
+        other = found is not None and \
+            normalize_identity(found.identity) != normalize_identity(dev.get("ident", ""))
+        if found is not None:
+            for key, value, unknown in (("name", found.name, f"node {node:02d}"),
+                                        ("fw", found.fw, "?"), ("sn", found.sn, NO_SERIAL)):
+                if other or value != unknown:
+                    dev[key] = value
+            if other:
+                dev["ident"] = found.identity
+        entry = self._eds_for(node, dev.get("ident", ""))
+        # without a row for it, a new identity has no EDS: the old file
+        # describes what the device no longer is
+        dev["eds"] = entry["file"] if entry else ("—" if other else dev["eds"])
+        unit = dev["sn"] != before["sn"]
+        if other or unit or dev["eds"] != before["eds"]:
+            variant = self._read_variant(node, entry) if entry else ""
+            # a row that names no variant object leaves the variant as it
+            # was: the hardware did not change with the state it booted
+            # into. Another unit's is another matter
+            if variant or unit:
+                dev["variant"] = variant
+        if entry is None and other:
+            self.log(f"EDS  node {node:02d} answers as {dev['ident']} after its boot-up"
+                     " — no active EDS match", "sdo")
+        elif other or dev["eds"] != before["eds"]:
             when = entry.get("when") or {}
-            why = (f"{when.get('index')}:{_subhex(when.get('sub', '00'))[2:]} = {when.get('value')}"
-                   if when else "the identity alone")
-            self.log(f"EDS  node {node:02d} ⇒ {entry['file']} ({why}, after its boot-up)")
-            dev["eds"] = entry["file"]
+            why = [f"identity {dev['ident']}"] if other else []
+            if when:
+                why.append(f"{when.get('index')}:{_subhex(when.get('sub', '00'))[2:]}"
+                           f" = {when.get('value')}")
+            self.log(f"EDS  node {node:02d} ⇒ {dev['eds']}"
+                     f" ({', '.join(why) or 'the identity alone'}, after its boot-up)")
+        if not other and dev["fw"] != before["fw"]:
+            self.log(f"DEV  node {node:02d} runs {dev['fw']} now, was {before['fw']}"
+                     " (after its boot-up)")
+        if unit:
+            if NO_SERIAL not in (dev["sn"], before["sn"]):
+                self.log(f"DEV  node {node:02d} is another device after its boot-up"
+                         f" — serial {dev['sn']}, was {before['sn']}")
+            # the values shown are kept per serial number: whoever answers
+            # now has its own, or none
+            sel = self.sel_devices
+            if sel and sel[0] is dev:
+                self._load_obj_vals(announce=False)
+        if dev != before:
             self._changed()
 
     def _eds_conflicts(self) -> dict[str, list[str]]:

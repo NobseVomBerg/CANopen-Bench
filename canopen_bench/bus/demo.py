@@ -167,6 +167,35 @@ class EdsDemoBus(BusInterface):
                 node += 1
         return found
 
+    def identify(self, node: int) -> FoundDevice | None:
+        """What the scan says about this one device — with what a hook
+        answers for those objects in its place. A simulated bootloader that
+        answers under a product code of its own is then looked at as itself,
+        the way the real one would be.
+
+        Not through ``sdo_read``: that answers the identity from the EDS
+        defaults, and an EDS need not carry the identity its registry row
+        matches on — the scan does not ask the file either."""
+        dev = self._devices.get(node)
+        if not self.connected or dev is None:
+            return None
+        entry = dev["entry"]
+        vendor, _, product = str(entry["ident"]).partition("·")
+
+        def ask(index: str, sub: str, otherwise: str) -> str:
+            res = self._hooked("on_sdo_read", node, index, sub)
+            return res.value if res is not None and res.ok else otherwise
+
+        vendor_n = _parse_int(ask("0x1018", "01", vendor))
+        product_n = _parse_int(ask("0x1018", "02", product))
+        if vendor_n is None or product_n is None:
+            return None
+        return FoundDevice(node=node, name=ask("0x1008", "00", entry["dev"]),
+                           nmt=self._nmt.get(node, "Pre-Operational"),
+                           fw=ask("0x100A", "00", dev["fw"]),
+                           sn=ask("0x1018", "04", dev["sn"]),
+                           identity=f"0x{vendor_n:X}·0x{product_n:X}")
+
     _NMT_CODE = {"start": 0x01, "stop": 0x02, "preop": 0x80, "reset": 0x81, "resetcomm": 0x82}
 
     # -- commands ----------------------------------------------------------------

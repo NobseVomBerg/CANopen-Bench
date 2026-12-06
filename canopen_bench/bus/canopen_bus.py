@@ -559,29 +559,51 @@ class CanopenBus(BusInterface):
             for node_id in sorted(net.scanner.nodes):
                 if not (node_from <= node_id <= node_to):
                     continue
-                node = self._node(net, node_id)
-                name = self._read_string(node, 0x1008, 0) or f"node {node_id:02d}"
-                fw = self._read_string(node, 0x100A, 0) or "?"
-                sn_bytes = self._try_upload(node, 0x1018, 4)
-                sn = _bytes_to_hex(sn_bytes) if sn_bytes else NO_SERIAL
-                vendor = self._try_upload(node, 0x1018, 1)
-                product = self._try_upload(node, 0x1018, 2)
-                # canonical identity format: minimal hex width (core.normalize_identity),
-                # NOT _bytes_to_hex — its fixed width would never match the EDS registry
-                identity = (
-                    f"0x{int.from_bytes(vendor, 'little'):X}"
-                    f"·0x{int.from_bytes(product, 'little'):X}"
-                    if vendor and product else "?"
-                )
-                state = node.nmt.state
-                found.append(FoundDevice(
-                    node=node_id, name=name, nmt=_NMT_STATE_LABELS.get(state, state.title()),
-                    fw=fw, sn=sn, identity=identity,
-                ))
+                found.append(self._describe(self._node(net, node_id), node_id))
             return found
         except (can.CanError, OSError, RuntimeError) as exc:
             self._connection_lost(exc)
             raise ConnectionError("CAN interface lost") from exc
+
+    def identify(self, node: int) -> FoundDevice | None:
+        net = self.network
+        if net is None:
+            return None
+        try:
+            target = self._node(net, node)
+            # the identity first: a device that does not answer it is asked
+            # nothing else — one timeout rather than five
+            vendor = self._try_upload(target, 0x1018, 1)
+            product = self._try_upload(target, 0x1018, 2) if vendor else None
+            if not (vendor and product):
+                return None
+            return self._describe(target, node, (vendor, product))
+        except (can.CanError, OSError, RuntimeError) as exc:
+            self._connection_lost(exc)
+            return None
+
+    def _describe(self, node: canopen.RemoteNode, node_id: int,
+                  ident: tuple[bytes | None, bytes | None] | None = None) -> FoundDevice:
+        """What the scan reads from one device (A-02, phase 3), in the
+        scan's order. ``ident`` is the (vendor, product) pair where the
+        caller has read it already."""
+        name = self._read_string(node, 0x1008, 0) or f"node {node_id:02d}"
+        fw = self._read_string(node, 0x100A, 0) or "?"
+        sn_bytes = self._try_upload(node, 0x1018, 4)
+        sn = _bytes_to_hex(sn_bytes) if sn_bytes else NO_SERIAL
+        vendor, product = ident if ident is not None else (
+            self._try_upload(node, 0x1018, 1), self._try_upload(node, 0x1018, 2))
+        # canonical identity format: minimal hex width (core.normalize_identity),
+        # NOT _bytes_to_hex — its fixed width would never match the EDS registry
+        identity = (
+            f"0x{int.from_bytes(vendor, 'little'):X}"
+            f"·0x{int.from_bytes(product, 'little'):X}"
+            if vendor and product else "?"
+        )
+        state = node.nmt.state
+        return FoundDevice(node=node_id, name=name,
+                           nmt=_NMT_STATE_LABELS.get(state, state.title()),
+                           fw=fw, sn=sn, identity=identity)
 
     def _node(self, net: canopen.Network, node_id: int) -> canopen.RemoteNode:
         """Get (or lazily register) the RemoteNode for a node ID.

@@ -180,6 +180,30 @@ def test_scan_respects_node_range(master, monkeypatch):
     assert found == []
 
 
+def test_identify_reads_one_node_the_way_the_scan_does(master):
+    found = master.identify(SLAVE_NODE_ID)
+    assert (found.node, found.name, found.fw, found.sn, found.identity) == \
+        (SLAVE_NODE_ID, "TestDevice", "1.2.3", "0xDEADBEEF", "0xABCD·0x1234")
+
+
+def test_identify_reads_what_the_device_answers_now(master, slave):
+    _, node = slave
+    node.sdo[0x1018][2].raw = 0x1235          # its bootloader, under a product code of its own
+    node.sdo[0x100A].raw = "0.4.0"
+    found = master.identify(SLAVE_NODE_ID)
+    assert (found.identity, found.fw) == ("0xABCD·0x1235", "0.4.0")
+
+
+def test_identify_asks_a_silent_node_for_its_identity_and_nothing_else(master, monkeypatch):
+    asked = []
+    real = master._try_upload
+    monkeypatch.setattr(master, "_try_upload",
+                        lambda node, index, sub: asked.append((index, sub)) or real(node, index, sub))
+    master.sdo_timeout = 0.05
+    assert master.identify(SLAVE_NODE_ID + 1) is None
+    assert asked == [(0x1018, 1)]
+
+
 def test_poll_frames_observes_sdo_traffic(master):
     # RX comes from the Notifier listener; our own TX (which no adapter
     # echoes back) is mirrored into the trace by the send hook.

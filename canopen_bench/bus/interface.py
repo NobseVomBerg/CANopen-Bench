@@ -177,6 +177,19 @@ class BusInterface(ABC):
     def scan(self, node_from: int = 1, node_to: int = 127) -> list[FoundDevice]:
         """Probe the node-id range; read identity object 0x1018 of responders."""
 
+    def identify(self, node: int) -> FoundDevice | None:
+        """What a scan reads, for one node that is already known: name,
+        firmware version, serial number and the identity in 0x1018. None
+        when the node does not answer its identity — and from a backend
+        that cannot say, which is this default.
+
+        Asked after a boot-up. A device that restarts may come back as
+        something else: its bootloader under a product code of its own,
+        another firmware after a download, another unit on the same
+        node-ID after a power cycle.
+        """
+        return None
+
     @abstractmethod
     def nmt(self, command: str, node: int | None = None) -> None:
         """command: start | preop | stop | reset | resetcomm; node None = all."""
