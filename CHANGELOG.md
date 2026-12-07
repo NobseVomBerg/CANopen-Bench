@@ -183,6 +183,8 @@ commit behind it.
   load failure reaches the state log, not only the console
 - The same package installed in two places is loaded once and reported,
   naming both places
+- A device panel hears when a click makes its device the one shown
+  (`DevicePanel.shown`) and may read what it mirrors, once
 - `plugins/cob-cpcusb/`: CPC-USB/ARM7 support as a worked reference for
   a plugin package — a python-can driver over pyusb plus the adapter
   card, its own tests and `PROTOCOL.md`, MIT, a distribution of its own

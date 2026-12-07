@@ -3162,10 +3162,34 @@ class Bench:
 
     def act_dev_toggle(self, p: dict) -> None:
         node = int(p["node"])
+        before = self.sel_devices[0]["node"] if self.sel_devices else None
         for d in self.devices:
             if d["node"] == node:
                 d["sel"] = not d["sel"]
         self._load_obj_vals()
+        sel = self.sel_devices
+        # the panels show the first device selected: tell them when the click made
+        # it so — picked, or next in line after the one shown was let go. Ticking a
+        # second device leaves the first one shown, with nothing new to tell
+        if sel and (sel[0]["node"] == node or sel[0]["node"] != before):
+            self._panels_shown(sel[0])
+
+    def _panels_shown(self, dev: dict) -> None:
+        """Tell the plugin panels that apply to ``dev`` that it is the one
+        they show now (``DevicePanel.shown``). One that fails is hidden for
+        the session, as one whose render fails is; the click stands."""
+        if not self._device_panels:
+            return
+        eds = next((e for e in self.db.eds_list() if e["file"] == dev["eds"]), None)
+        for key, panel in self._device_panels:
+            if key in self._panels_broken:
+                continue
+            try:
+                if panel.matches(dev, eds):
+                    panel.shown(self, dev)
+            except Exception as exc:
+                self._panels_broken.add(key)
+                self.log(f'PLG  panel "{key}" failed — hidden for this session ({exc})', "emcy0")
 
     def act_nmt(self, p: dict) -> None:
         cmd = p["cmd"]

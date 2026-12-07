@@ -299,6 +299,15 @@ value then goes to that device's record, and into the table only while
 that device is still the one shown. Without it, it lands under whichever
 device is selected by then.
 
+**`shown(bench, dev)`** is called when a click in the device list makes
+`dev` the device the panels show — picked, or next in line after the one
+shown was let go. A panel that mirrors something the device changes by
+itself, a display, may read it there, once, instead of drawing what was
+last known of it: what comes back from the database is whatever was read
+last, by anyone — a test case one block of it in a menu, days ago. It
+runs on the event loop inside the click, so start the read with
+`bench.spawn` rather than wait for it. Most panels leave it empty.
+
 ### Firmware download
 
 A real download takes minutes, and a `SwdlStrategy` runs where the UI

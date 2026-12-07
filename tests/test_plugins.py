@@ -1439,6 +1439,38 @@ def _panel_bench(tmp_path, *panels, sel: bool = True, eds: str = "—") -> Bench
     return bench
 
 
+class _ShownPanel(_FakePanel):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.shown_for: list[int] = []
+
+    def shown(self, bench, dev: dict) -> None:
+        self.shown_for.append(dev["node"])
+
+
+def test_a_panel_hears_when_a_click_makes_its_device_the_one_shown(tmp_path):
+    """Picked, or next in line when the one shown is let go. Ticking a
+    second device leaves the first one shown, and tells nobody."""
+    panel = _ShownPanel(data={"leds": []})
+    bench = _panel_bench(tmp_path, panel, sel=False)
+    bench.devices.append({**bench.devices[0], "node": 9})
+    bench.dispatch("dev_toggle", {"node": 7})   # picked
+    bench.dispatch("dev_toggle", {"node": 9})   # a second one ticked: 7 stays shown
+    bench.dispatch("dev_toggle", {"node": 7})   # let go: 9 is shown now
+    bench.dispatch("dev_toggle", {"node": 9})   # nothing selected any more
+    assert panel.shown_for == [7, 9]
+
+
+def test_a_panel_whose_shown_fails_is_hidden_and_the_click_stands(tmp_path):
+    class Broken(_FakePanel):
+        def shown(self, bench, dev):
+            raise RuntimeError("no")
+    bench = _panel_bench(tmp_path, Broken(data={"leds": []}), sel=False)
+    bench.dispatch("dev_toggle", {"node": 7})
+    assert bench.sel_devices and bench.snapshot()["panels"] == []
+    assert any('panel "fake.lcd" failed' in ln["msg"] for ln in bench.logs)
+
+
 def test_snapshot_has_no_panels_without_plugins(tmp_path):
     bench = Bench(Db(tmp_path / "x.db"), plugins=[])
     assert bench.snapshot()["panels"] == []
