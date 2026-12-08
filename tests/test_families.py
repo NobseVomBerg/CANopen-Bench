@@ -963,15 +963,46 @@ def test_a_reload_leaves_no_stale_manufacturer_code_behind(fam):
     assert bench._mec_text(0x0065, "borg") == "Borg sensor fault"
 
 
-def test_a_reload_complains_about_the_clashes_of_installed_families_as_plain_ones(fam):
+def test_a_reload_says_the_clashes_of_installed_families_as_families_and_not_as_a_leftover(fam):
     """Two installed plugins disagreeing is the normal state of a bench with
-    two families, not a directory that is somebody's leftover."""
+    two families, not a directory that is somebody's leftover. A reload says
+    so again — in the one line the two families get, not name by name."""
     bench = fam.bench
     bench.logs.clear()
     bench.dispatch("symbols_reload", {})
     said = [row["msg"] for row in bench.logs]
-    assert any(msg.startswith("SYM") and "eObjIdx_Lamp" in msg for msg in said)
+    assert any(msg.startswith("SYM") and "acme and borg define" in msg and "differently" in msg
+               for msg in said)
     assert not any("belongs to no installed plugin" in msg for msg in said)
+
+
+# -- two families that disagree, said once -------------------------------------
+
+def _two_families(tmp_path) -> Bench:
+    """acme and borg installed and nothing scanned: what a bench says when it
+    starts."""
+    root = tmp_path / "packages"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    return Bench(Db(workspace / "bench.db"), plugins=[_Acme(root), _Borg(root)])
+
+
+@pytest.mark.parametrize("when", ["at the start", "on a reload"])
+def test_two_installed_families_that_disagree_are_said_once_and_not_in_red(tmp_path, when):
+    """Every name the two define with other values used to be a red line of
+    its own — hundreds of them at every start, about a bench that works as
+    built."""
+    bench = _two_families(tmp_path)
+    if when == "on a reload":
+        bench.logs.clear()
+        bench.dispatch("symbols_reload", {})
+    (line,) = [row for row in bench.logs if row["msg"].startswith("SYM")
+               and "define" in row["msg"] and "differently" in row["msg"]]
+    assert "acme" in line["msg"] and "borg" in line["msg"]
+    assert "5 name(s)" in line["msg"], "eObjIdx_Lamp, eObjIdx_LampControl, eLamp_On, both speeds"
+    assert line["type"] != "emcy0"
+    assert not any("qualify it as" in row["msg"] for row in bench.logs)
+    assert not any(row["type"] == "emcy0" and row["msg"].startswith("SYM") for row in bench.logs)
 
 
 # -- a plugin that names its rows badly ---------------------------------------
@@ -1078,14 +1109,14 @@ LEGACY_ALIKE_H = "typedef enum eObjIdx { eObjIdx_Lamp = 0x2060 } eObjIdx;\n"
 ORPHAN = "belongs to no installed plugin"
 
 
-def _with_leftover(tmp_path, header: str, scan: bool = True) -> Bench:
-    """acme alone, in a workspace that already has symbols/legacy/ in it."""
+def _with_leftover(tmp_path, header: str, scan: bool = True, families=(_Acme,)) -> Bench:
+    """acme alone, or the families given, in a workspace that already has
+    symbols/legacy/ in it."""
     root = tmp_path / "packages"
-    acme = _Acme(root)
     workspace = tmp_path / "workspace"
     (workspace / "symbols" / "legacy").mkdir(parents=True)
     (workspace / "symbols" / "legacy" / "old.h").write_text(header, encoding="utf-8")
-    bench = Bench(Db(workspace / "bench.db"), plugins=[acme])
+    bench = Bench(Db(workspace / "bench.db"), plugins=[family(root) for family in families])
     if scan:
         connect_and_scan(bench)
     return bench
@@ -1117,6 +1148,33 @@ def test_a_directory_no_plugin_owns_which_contradicts_nothing_is_not_mentioned(t
     bench.dispatch("symbols_reload", {})
     assert [row for row in bench.logs if row["msg"].startswith("SYM")], "the reload did read it"
     assert _orphan_lines(bench) == []
+
+
+@pytest.mark.parametrize("when", ["at the start", "on a reload"])
+def test_a_directory_no_plugin_owns_is_one_red_line_and_not_a_family(tmp_path, when):
+    """The leftover is the one line that is somebody's to clean up. It is
+    neither a line for every name nor the line two installed families get."""
+    bench = _with_leftover(tmp_path, LEGACY_H, scan=False)
+    if when == "on a reload":
+        bench.logs.clear()
+        bench.dispatch("symbols_reload", {})
+    (orphan,) = [row for row in bench.logs if ORPHAN in row["msg"]]
+    assert orphan["type"] == "emcy0"
+    rest = [row for row in bench.logs if row["msg"].startswith("SYM") and row is not orphan]
+    assert rest, "the summary of what was read, at least"
+    assert not any("differently" in row["msg"] or "qualify it as" in row["msg"] for row in rest)
+    assert not any(row["type"] == "emcy0" for row in rest)
+
+
+def test_a_leftover_beside_two_installed_families_has_a_line_of_its_own(tmp_path):
+    """What the two installed plugins disagree on is the families' line; the
+    leftover's names are counted in its own, and it is not one of them."""
+    bench = _with_leftover(tmp_path, LEGACY_H, scan=False, families=(_Acme, _Borg))
+    (family,) = [row["msg"] for row in bench.logs
+                 if "differently" in row["msg"] and ORPHAN not in row["msg"]]
+    assert "acme and borg define 5 name(s)" in family and "legacy" not in family
+    (orphan,) = _orphan_lines(bench)
+    assert "2 name(s)" in orphan, "eObjIdx_Lamp and eLamp_On"
 
 
 def test_an_installed_plugin_keeps_its_case_and_its_devices_names_beside_a_leftover(tmp_path):

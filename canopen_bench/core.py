@@ -8336,6 +8336,15 @@ class Bench:
         read their own directory first, and the others only where they do
         not contradict it.
 
+        Two installed plugins that define a name differently are two device
+        families — the case ``symbols_for`` exists for, and no fault. That
+        is said once, as an info line naming the plugins and counting the
+        names, not once per name: with two families it was hundreds of red
+        lines at every start about a state that needs nothing done. A
+        plugin whose own headers contradict each other is another matter and
+        is still reported name by name, since nothing can be scoped away
+        there.
+
         A directory that no installed plugin owns any more — the plugin
         was uninstalled, the copy stayed behind, since the folder is
         somebody's — is still read, because a header of a firmware under
@@ -8368,6 +8377,18 @@ class Bench:
         for err in tables.errors:
             self.log(f"SYM  {err}", "emcy0")
         installed = {p.name for p in self.plugins}
+        # two installed plugins that define a name differently are two device
+        # families, and that is no fault: it is said once, not once per name
+        families: dict[tuple[str, ...], int] = {}
+        for syms in tables.ambiguous.values():
+            own = [s for s in syms if s.origin in installed]
+            if len({s.origin for s in own}) > 1 and len({s.value for s in own}) > 1:
+                key = tuple(sorted({s.origin for s in own}))
+                families[key] = families.get(key, 0) + 1
+        for owners, count in sorted(families.items()):
+            self.log(f"SYM  {' and '.join(owners)} define {count} name(s) differently — each "
+                     f"plugin's devices, test cases and flows read its own headers; a file "
+                     f"of your own needs <plugin>:NAME for those names")
         for origin, _directory in origins:
             if origin in installed:
                 continue

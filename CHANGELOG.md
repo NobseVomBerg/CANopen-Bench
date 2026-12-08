@@ -225,6 +225,9 @@ commit behind it.
 
 ### Fixed
 
+- Two plugins whose headers define the same names differently are two
+  device families, and the state log says so in one line instead of one
+  red line per name at every start
 - A RAW row with an empty NODE field and no device ticked is no longer
   sent to node 1: it is not sent, and the box says there is no target. A
   row with its own node-id shows it in colour, and `02` is accepted;

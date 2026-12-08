@@ -184,7 +184,8 @@ def test_conflicting_definitions_are_refused_and_need_qualifying(tmp_path):
         (tmp_path / origin / "h.h").write_text(
             f"typedef enum eIdx {{ eIdx_Button = {value} }} eIdx;\n")
     tables = load_symbols([(o, tmp_path / o) for o in ("acme", "globex")])
-    assert any("eIdx_Button" in e for e in tables.errors)
+    assert sorted(s.origin for s in tables.ambiguous["eIdx_Button"]) == ["acme", "globex"]
+    assert tables.errors == [], "two origins disagreeing is no error of either"
     with pytest.raises(SymbolError, match="qualify"):
         tables.value("eIdx_Button")
     assert tables.value("acme:eIdx_Button") == 0x2050
@@ -237,6 +238,16 @@ def test_the_bench_wide_tables_leave_a_shared_name_ambiguous(two):
     for name in ("eObjIdx_Lamp", "eLamp_On", "SHARED_LIMIT"):
         with pytest.raises(SymbolError, match="qualify"):
             two.value(name)
+
+
+def test_two_origins_that_disagree_are_no_error(two):
+    """That is what two device families look like. `ambiguous` is the record,
+    the bare name is still refused wherever one is used, and the bench says
+    it once at the start (Bench._load_symbols) rather than once per name."""
+    assert two.errors == []
+    assert {"eObjIdx_Lamp", "eLamp_On", "SHARED_LIMIT"} <= set(two.ambiguous)
+    with pytest.raises(SymbolError, match="qualify"):
+        two.value("eObjIdx_Lamp")
 
 
 def test_a_name_every_origin_defines_alike_is_not_ambiguous(two):
@@ -324,6 +335,55 @@ def test_an_origin_that_contradicts_itself_stays_ambiguous_in_its_own_scope(tmp_
         tables.scoped("acme").value("eX_A")
 
 
+def _x_a(*values: int) -> list[str]:
+    """One header per value, each of them defining eX_A as that value."""
+    return [f"typedef enum eX {{ eX_A = {value} }} eX;\n" for value in values]
+
+
+def test_an_origin_that_contradicts_itself_is_an_error(tmp_path):
+    """One plugin's headers disagreeing with each other: nothing can be
+    scoped away there, so this is what still gets reported."""
+    tables = _origins(tmp_path, acme=_x_a(1, 2))
+    (error,) = tables.errors
+    assert error.startswith('"eX_A" defined as 1 in acme/h0.h and 2 in acme/h1.h')
+
+
+@pytest.mark.parametrize("order", [("acme", "borg"), ("borg", "acme")],
+                         ids=["acme read first", "borg read first"])
+def test_an_origin_contradicting_itself_beside_one_that_disagrees_is_one_error_about_itself(
+        tmp_path, order):
+    """acme says 1 and then 3, borg says 2. The error is acme against acme
+    and not a word about borg, whichever was read first — which is what
+    tells the two ways into `_add` apart."""
+    headers = {"acme": _x_a(1, 3), "borg": _x_a(2)}
+    tables = _origins(tmp_path, **{origin: headers[origin] for origin in order})
+    (error,) = tables.errors
+    assert error.startswith('"eX_A" defined as 1 in acme/h0.h and 3 in acme/h1.h')
+    assert "borg" not in error
+    assert sorted(s.origin for s in tables.ambiguous["eX_A"]) == ["acme", "acme", "borg"]
+
+
+@pytest.mark.parametrize("order", [("acme", "borg"), ("borg", "acme")],
+                         ids=["acme read first", "borg read first"])
+def test_a_value_another_origin_also_says_does_not_excuse_an_origin_contradicting_itself(
+        tmp_path, order):
+    """acme says 1 and then 2, and borg says 2: that borg agrees with the
+    second does not make acme's two consistent. Whether that was reported
+    would otherwise depend on which of the two directories is read first."""
+    headers = {"acme": _x_a(1, 2), "borg": _x_a(2)}
+    tables = _origins(tmp_path, **{origin: headers[origin] for origin in order})
+    (error,) = tables.errors
+    assert error.startswith('"eX_A" defined as 1 in acme/h0.h and 2 in acme/h1.h')
+
+
+def test_a_value_an_origin_already_said_is_not_reported_again(tmp_path):
+    """acme says 1 in one header and 3 in two others: one contradiction and
+    one line, not a line for every header that holds the odd one out."""
+    tables = _origins(tmp_path, acme=_x_a(1, 3, 3), borg=_x_a(2))
+    (error,) = tables.errors
+    assert error.startswith('"eX_A" defined as 1 in acme/h0.h and 3 in acme/h1.h')
+
+
 def test_a_name_defined_three_ways_stays_ambiguous(tmp_path):
     """Dropped from the bare index by the second definition, the name was
     free for a third to claim — and resolved again, to whichever origin
@@ -335,7 +395,9 @@ def test_a_name_defined_three_ways_stays_ambiguous(tmp_path):
         tables.value("eX_A")
     assert "eX_A" not in tables.by_name
     assert [tables.value(f"{origin}:eX_A") for origin in ("acme", "borg", "globex")] == [1, 2, 3]
-    assert any("globex/h0.h" in error for error in tables.errors), "the third is reported too"
+    assert sorted(s.origin for s in tables.ambiguous["eX_A"]) == ["acme", "borg", "globex"], \
+        "the third is recorded too"
+    assert tables.errors == [], "three origins disagreeing is no error of any of them"
     # …and each of them still reads its own
     assert [tables.scoped(origin).value("eX_A") for origin in ("acme", "borg", "globex")] == [1, 2, 3]
 
