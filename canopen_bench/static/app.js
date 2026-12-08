@@ -736,6 +736,22 @@ function SetupPage({ s }) {
     <label onClick=${() => send('mc_opt', { key })} style="display:flex;align-items:center;gap:8px;cursor:pointer">
       ${Cb(mc[key], 'flex:none;')}${text} ${note && html`<span style="color:var(--faint)">${note}</span>`}
     </label>`;
+  // Whose a procedure is: the plugins that ship its flow file (several
+  // where a family's plugins share it), the bench itself ("" from the
+  // server), or nobody — a file only this workspace has.
+  const flowName = (file) => mc.flowNames?.[file] || file;
+  const flowFrom = (file) => {
+    const from = mc.flowFrom?.[file] || [];
+    const plugins = from.filter((name) => name);
+    if (plugins.length) {
+      return { tag: plugins.join(' · '), own: true,
+        title: plugins.length > 1
+          ? `Comes with the plugins ${plugins.map((name) => `"${name}"`).join(', ')} — a procedure for their devices`
+          : `Comes with the plugin "${plugins[0]}" — a procedure for that plugin's devices` };
+    }
+    if (from.length) return { tag: 'core', own: false, title: 'Comes with the bench itself — standard CANopen, for any device that implements it' };
+    return { tag: 'workspace', own: false, title: 'A file of this workspace only — no installed package ships it' };
+  };
 
   return html`
   <div style="flex:1;overflow:auto;padding:16px 18px;display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start;align-content:flex-start;min-height:0">
@@ -817,30 +833,33 @@ function SetupPage({ s }) {
       <${PsuBox} psu=${s.psu} />
 
       ${''/* Every addressing procedure is a flow file, the vendor's or the
-            core's. One of them (●) is what machine control falls back on
-            when a verification fails; any of them can address the bus now.
-            A flow with a `button:` header is pressed rather than chosen:
-            the words on its button are the file's. */}
+            core's, and each row says whose: the frames in a vendor's file
+            are for that vendor's devices. A row has one thing to press.
+            Which procedure machine control falls back on is a choice of
+            its own and sits with machine control's options — beside a
+            button that runs the row, a mark for it read as "select, then
+            run". A flow with a `button:` header runs once and adopts
+            nothing; the others address the whole range. */}
       <div style="${BOX}padding:14px 16px;display:flex;flex-direction:column;gap:12px">
         <div style="display:flex;align-items:center;gap:10px">
           <span style="font-weight:600;font-size:13px">Addressing</span>
-          <span style="font-size:10.5px;color:var(--faint)">each procedure is a flow file · ● is the one machine control re-addresses with when a verification fails</span>
+          <span style="font-size:10.5px;color:var(--faint)">each procedure is a flow file · the tag names the package it comes from, and so whose devices it is for</span>
         </div>
         <div style="display:flex;flex-direction:column;gap:6px">
-          ${[...(mc.flows || []).map((file) => ({ file, chosen: file === mc.teachFlow, act: () => send('mc_readdress', { file }), label: 'Run',
+          ${[...(mc.flows || []).map((file) => ({ file, act: () => send('mc_readdress', { file }), label: 'Address bus',
                 title: 'Addresses across the whole address range (Bus interface) and adopts the freshly addressed bus as the expected state' })),
-             ...(mc.procedures || []).map((proc) => ({ file: proc.file, act: () => send('mc_procedure', { file: proc.file }), label: proc.label,
-                title: `Runs the procedure in ${proc.file} once — no session is distributed and nothing is adopted` }))].map((row) => html`
+             ...(mc.procedures || []).map((proc) => ({ file: proc.file, act: () => send('mc_procedure', { file: proc.file }), label: 'Run once',
+                title: `${proc.label}: runs the procedure in ${proc.file} once — no session is distributed and nothing is adopted` }))].map((row) => {
+            const from = flowFrom(row.file);
+            return html`
             <div style="display:flex;align-items:center;gap:10px;border:1px solid var(--bd2);border-radius:7px;padding:6px 10px">
-              ${row.chosen === undefined
-                ? html`<span style="width:14px"></span>`
-                : html`<span class="hv" onClick=${() => send('mc_flow', { file: row.file })} title=${row.chosen ? 'Machine control re-addresses with this procedure' : 'Let machine control re-address with this procedure'}
-                    style="width:14px;cursor:pointer;font-size:13px;color:${row.chosen ? 'var(--acc)' : 'var(--faint)'}">${row.chosen ? '●' : '○'}</span>`}
-              <span style="flex:1;font-size:12px;color:var(--tx)">${mc.flowNames?.[row.file] || row.file}</span>
-              <span style="font:10.5px ${MONO};color:var(--faint)">${row.file}</span>
+              <span style="flex:1;min-width:0;font-size:12px;color:var(--tx)">${flowName(row.file)}</span>
+              <span title=${from.title} style="flex:none;font-size:10.5px;font-weight:600;color:${from.own ? 'var(--acc)' : 'var(--dim)'};border:1px solid ${from.own ? 'var(--acc-bd)' : 'var(--bd2)'};border-radius:9px;padding:1px 8px;white-space:nowrap">${from.tag}</span>
+              <span style="flex:none;font:10.5px ${MONO};color:var(--faint)">${row.file}</span>
               <span class="hv" onClick=${row.act} title=${row.title}
-                style="${btn.ghost}font-size:11.5px;padding:5px 12px;border-radius:6px;cursor:pointer;white-space:nowrap">${row.label}</span>
-            </div>`)}
+                style="${btn.ghost}flex:none;min-width:78px;text-align:center;font-size:11.5px;padding:5px 12px;border-radius:6px;cursor:pointer;white-space:nowrap">${row.label}</span>
+            </div>`;
+          })}
         </div>
         ${mc.teach && html`
         <div style="border:1px solid var(--acc-bd);background:var(--acc-soft);border-radius:6px;padding:8px 10px;display:flex;flex-direction:column;gap:6px">
@@ -894,6 +913,14 @@ function SetupPage({ s }) {
               <${SyncInput} value=${String(mc.hbTimeoutMs)} onCommit=${(v) => send('mc_set_hb_timeout', { ms: v })}
                 style="border:1px solid var(--inp);background:var(--panel);color:var(--tx);border-radius:5px;padding:4px 7px;font:11.5px ${MONO};width:64px;outline:none;text-align:right" />
               <span style="font-size:11px;color:var(--dim)">ms</span>
+            </div>
+            <div style="grid-column:1/-1;display:flex;align-items:center;gap:8px"
+              title="The procedure machine control addresses the bus with when a verification fails — by itself with auto re-address on, after confirmation otherwise. Any procedure can address the bus now from the Addressing box, whichever is chosen here.">
+              <span style="font-size:11px;color:var(--dim);white-space:nowrap">Re-address with</span>
+              <${OptionSelect} value=${mc.teachFlow}
+                options=${(mc.flows || []).map((file) => [file, `${flowName(file)} — ${flowFrom(file).tag}`])}
+                onPick=${(file) => send('mc_flow', { file })}
+                style="flex:1;min-width:0;border:1px solid var(--inp);background:var(--panel);color:var(--tx);border-radius:5px;padding:4px 7px;font-size:11.5px;outline:none" />
             </div>
           </div>
         </div>

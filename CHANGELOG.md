@@ -204,6 +204,12 @@ commit behind it.
 
 ### Changed
 
+- The Addressing box says for each procedure which package its flow file
+  comes from: the plugins that ship it, `core` for the bench's own, or
+  `workspace` for a file nobody ships. Each row has one button, `Address
+  bus` or, for a flow with `button:`, `Run once`. Which procedure machine
+  control re-addresses with is chosen among its options (`Re-address
+  with`), no longer by a mark in the row
 - The page asks with its own dialog — deleting a firmware file,
   switching or creating a workspace, saving a suite — instead of the
   browser's confirm and prompt boxes, which a browser lets the operator

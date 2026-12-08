@@ -29,7 +29,7 @@ und anschließend allen Geräten eine gemeinsame Session-ID verteilen.
    Bediener. Ist die Maschinensteuerung **nicht aktiv**, passiert nie
    etwas automatisch.
 2. Bediener fordert die Adressierung manuell an
-   („Run" neben dem Verfahren in der Box „Addressing" → `act_mc_readdress`) —
+   („Address bus" neben dem Verfahren in der Box „Addressing" → `act_mc_readdress`) —
    unabhängig vom Maschinensteuerungs-Modus.
 
 Geräte sind standardmäßig unadressiert; bereits adressierte Geräte werden
