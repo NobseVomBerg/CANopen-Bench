@@ -227,7 +227,8 @@ commit behind it.
 
 - A RAW row with an empty NODE field and no device ticked is no longer
   sent to node 1: it is not sent, and the box says there is no target. A
-  row with its own node-id shows it in colour, and `02` is accepted
+  row with its own node-id shows it in colour, and `02` is accepted;
+  the fields of an SDO row name themselves on hover
 - A device that restarts has its device commands switched off in the
   bench too, on its boot-up or on a reset the bench sends
 - The device list's NMT state follows the heartbeat, so a device that
