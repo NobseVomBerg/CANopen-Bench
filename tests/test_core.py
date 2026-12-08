@@ -923,6 +923,7 @@ def test_raw_row_empty_node_falls_back_to_selected_device(connected_bench):
 
 def test_raw_read_on_default_row_skips_invalid_index_without_raising(connected_bench):
     bench = connected_bench
+    bench.dispatch("dev_toggle", {"node": 1})  # the default row's empty NODE follows the ticked device
     bench.dispatch("raw_add", {})
     row = len(bench.raw_rows) - 1
     assert bench.raw_rows[row]["i"] == "0x"  # act_raw_add's default, previously raised
@@ -936,6 +937,7 @@ def test_raw_read_on_default_row_skips_invalid_index_without_raising(connected_b
 
 def test_raw_write_on_default_row_skips_invalid_index_without_raising(connected_bench):
     bench = connected_bench
+    bench.dispatch("dev_toggle", {"node": 1})  # the default row's empty NODE follows the ticked device
     bench.dispatch("raw_add", {})
     row = len(bench.raw_rows) - 1
 
@@ -984,6 +986,51 @@ def test_raw_node_accepts_hex(connected_bench):
 
     assert "(node 2)" in bench.logs[-1]["msg"]
     assert bench.logs[-1]["type"] == "sdo"
+
+
+@pytest.mark.parametrize("typed,node", [("02", 2), ("010", 10)])
+def test_raw_node_accepts_a_leading_zero(connected_bench, typed, node):
+    """The page writes node-ids zero-padded, so that is what gets typed back.
+    Decimal all the way: "010" is node 10, not an octal 8."""
+    bench = connected_bench
+    bench.dispatch("raw_update", {"row": 0, "field": "node", "value": typed})
+    bench.dispatch("raw_update", {"row": 0, "field": "i", "value": "0x2020"})
+    bench.dispatch("raw_update", {"row": 0, "field": "s", "value": "01"})
+
+    bench.dispatch("raw_read", {"row": 0})
+
+    assert f"(node {node})" in bench.logs[-1]["msg"]
+
+
+def test_a_raw_row_without_a_node_goes_nowhere_while_no_device_is_ticked(connected_bench, monkeypatch):
+    bench = connected_bench
+    assert bench.sel_devices == []
+    asked: list[tuple[str, int]] = []
+
+    def spy(name):
+        orig = getattr(bench.bus, name)
+
+        def call(node, *args, **kwargs):
+            asked.append((name, node))
+            return orig(node, *args, **kwargs)
+        monkeypatch.setattr(bench.bus, name, call)
+
+    spy("sdo_read")
+    spy("sdo_write")
+    for field, value in (("node", ""), ("i", "0x2020"), ("s", "01"), ("v", "0x01")):
+        bench.dispatch("raw_update", {"row": 0, "field": field, "value": value})
+
+    for action, word in (("raw_read", "read"), ("raw_write", "write")):
+        bench.dispatch(action, {"row": 0})
+        last = bench.logs[-1]
+        assert last["type"] == "emcy0"
+        assert f"RAW  SDO {word} skipped — no target" in last["msg"]
+    assert asked == []  # not to node 1 either: nothing went out at all
+
+    bench.dispatch("dev_toggle", {"node": 2})  # ticking a device gives the empty field its target
+    asked.clear()  # whatever selecting it read for the table
+    bench.dispatch("raw_read", {"row": 0})
+    assert asked == [("sdo_read", 2)]
 
 
 def test_raw_update_rejects_unknown_field(bench):
@@ -1057,6 +1104,35 @@ def test_raw_send_pdo_rejects_invalid_node(connected_bench):
     assert bench.logs[-1]["type"] == "emcy0"
 
 
+def test_a_pdo_row_without_a_node_goes_nowhere_while_no_device_is_ticked(connected_bench, monkeypatch):
+    bench = connected_bench
+    assert bench.sel_devices == []
+    sent: list[int] = []
+    orig = bench.bus.send_raw
+    monkeypatch.setattr(bench.bus, "send_raw", lambda cob, data: (sent.append(cob), orig(cob, data))[1])
+    bench.dispatch("raw_update", {"row": 0, "field": "type", "value": "pdo"})
+    bench.dispatch("raw_update", {"row": 0, "field": "pdo", "value": "RxPDO1"})
+    bench.dispatch("raw_update", {"row": 0, "field": "node", "value": ""})
+    bench.dispatch("raw_update", {"row": 0, "field": "data", "value": "01 A0 00 FF"})
+
+    bench.dispatch("raw_send", {"row": 0})
+    last = bench.logs[-1]
+    assert last["type"] == "emcy0"
+    assert "RAW  PDO send skipped — no target" in last["msg"]
+
+    bench.dispatch("raw_cycle", {"row": 0})
+    assert bench.raw_rows[0]["run"] is False
+    last = bench.logs[-1]
+    assert last["type"] == "emcy0"
+    assert "CYC  start skipped — no target" in last["msg"]
+    assert sent == []  # not to node 1 either: nothing went out at all
+
+    bench.dispatch("dev_toggle", {"node": 2})  # ticking a device gives the empty field its target
+    sent.clear()
+    bench.dispatch("raw_send", {"row": 0})
+    assert sent == [0x202]
+
+
 def test_raw_send_nmt_broadcast(connected_bench):
     bench = connected_bench
     bench.dispatch("raw_update", {"row": 0, "field": "type", "value": "nmt"})
@@ -1079,6 +1155,33 @@ def test_raw_send_nmt_single_node(connected_bench):
     assert states[1] == "Operational"
     assert states[2] == "Pre-Operational"  # untouched
     assert "NMT  start → node 01" in bench.logs[-1]["msg"]
+
+
+def test_raw_send_nmt_accepts_a_leading_zero(connected_bench):
+    bench = connected_bench
+    bench.dispatch("raw_update", {"row": 0, "field": "type", "value": "nmt"})
+    bench.dispatch("raw_update", {"row": 0, "field": "cmd", "value": "start"})
+    bench.dispatch("raw_update", {"row": 0, "field": "node", "value": "02"})
+    bench.dispatch("raw_send", {"row": 0})
+    states = {d["node"]: d["nmt"] for d in bench.devices}
+    assert states[2] == "Operational"
+    assert states[1] == "Pre-Operational"  # untouched
+    assert "NMT  start → node 02" in bench.logs[-1]["msg"]
+    frames = bench.bus.poll_frames(50)
+    assert any(f.cob_id == "0x000" and f.data == "01 02" for f in frames)
+
+
+@pytest.mark.parametrize("zero", ["0", "00", "0x00"])
+def test_raw_send_nmt_node_zero_is_a_broadcast_however_it_is_written(connected_bench, zero):
+    bench = connected_bench
+    bench.dispatch("raw_update", {"row": 0, "field": "type", "value": "nmt"})
+    bench.dispatch("raw_update", {"row": 0, "field": "cmd", "value": "stop"})
+    bench.dispatch("raw_update", {"row": 0, "field": "node", "value": zero})
+    bench.dispatch("raw_send", {"row": 0})
+    assert "NMT  stop → all nodes" in bench.logs[-1]["msg"]
+    assert all(d["nmt"] == "Stopped" for d in bench.devices)
+    frames = bench.bus.poll_frames(50)
+    assert any(f.cob_id == "0x000" and f.data == "02 00" for f in frames)
 
 
 def test_raw_send_when_not_connected_logs_and_does_not_raise(bench):
@@ -4326,6 +4429,7 @@ def test_cyc_fire_stops_a_row_that_became_invalid_mid_run(connected_bench):
     bench = connected_bench
     row = bench.raw_rows[0]
     row["type"] = "pdo"
+    row["node"] = "1"  # an empty NODE with nothing ticked would stop it for want of a target
     row["run"] = True
     row["data"] = "ZZ"
 
@@ -4335,6 +4439,24 @@ def test_cyc_fire_stops_a_row_that_became_invalid_mid_run(connected_bench):
     last = bench.logs[-1]
     assert last["type"] == "emcy0"
     assert "CYC  row stopped" in last["msg"]
+
+
+def test_cyc_fire_stops_a_row_whose_device_was_unticked_mid_run(connected_bench):
+    bench = connected_bench
+    bench.dispatch("dev_toggle", {"node": 1})
+    bench.dispatch("raw_update", {"row": 0, "field": "type", "value": "pdo"})
+    bench.dispatch("raw_update", {"row": 0, "field": "data", "value": "DC 05 00 00"})
+    bench.dispatch("raw_cycle", {"row": 0})  # empty NODE: goes to the ticked node 1
+    row = bench.raw_rows[0]
+    assert row["run"] is True
+
+    bench.dispatch("dev_toggle", {"node": 1})  # unticked: the row has nowhere to go now
+    bench._cyc_fire(row)
+
+    assert row["run"] is False
+    last = bench.logs[-1]
+    assert last["type"] == "emcy0"
+    assert "CYC  row stopped — no target" in last["msg"]
 
 
 def test_cyclic_loop_sends_pdo_row_frames_repeatedly(connected_bench):

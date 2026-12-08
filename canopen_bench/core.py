@@ -5782,18 +5782,26 @@ class Bench:
     _PDO_BASES = {"RxPDO1": 0x200, "RxPDO2": 0x300, "RxPDO3": 0x400, "RxPDO4": 0x500,
                   "TxPDO1": 0x180, "TxPDO2": 0x280, "TxPDO3": 0x380, "TxPDO4": 0x480}
     _RAW_NMT_CMDS = ("start", "preop", "stop", "reset", "resetcomm")
+    _RAW_NO_TARGET = "no target: tick a device, or enter a node-id in the row"
 
     def _save_raw(self) -> None:
         self.db.set("raw_sdo", self.raw_rows)
 
+    def _raw_untargeted(self, r: dict) -> bool:
+        """An empty NODE field while no device is ticked: the row has
+        nowhere to go. It used to go to node 1, which the page never said."""
+        return not str(r.get("node", "")).strip() and not self.sel_devices
+
     def _raw_node(self, r: dict) -> int | None:
-        """The row's own node-id (hex accepted); empty falls back to the
-        selected device. None = unparsable or outside 1..127."""
+        """The row's own node-id — decimal, "02" as the page writes it, or
+        hex with 0x; empty means the first ticked device. None = no device
+        ticked, unparsable, or outside 1..127."""
         raw = str(r.get("node", "")).strip()
         if not raw:
-            return self._target_node()
+            sel = self.sel_devices
+            return sel[0]["node"] if sel else None
         try:
-            node = int(raw, 0)
+            node = int(raw, 16) if raw.lower().startswith("0x") else int(raw, 10)
         except ValueError:
             return None
         return node if 1 <= node <= 127 else None
@@ -5828,6 +5836,9 @@ class Bench:
 
     def act_raw_read(self, p: dict) -> None:
         r = self.raw_rows[int(p["row"])]
+        if self._raw_untargeted(r):
+            self.log(f"RAW  SDO read skipped — {self._RAW_NO_TARGET}", "emcy0")
+            return
         node = self._raw_node(r)
         if node is None or not self._raw_sdo_addr_ok(r):
             self.log(f'RAW  SDO read skipped — invalid index/sub/node '
@@ -5843,6 +5854,9 @@ class Bench:
 
     def act_raw_write(self, p: dict) -> None:
         r = self.raw_rows[int(p["row"])]
+        if self._raw_untargeted(r):
+            self.log(f"RAW  SDO write skipped — {self._RAW_NO_TARGET}", "emcy0")
+            return
         node = self._raw_node(r)
         if node is None or not self._raw_sdo_addr_ok(r):
             self.log(f'RAW  SDO write skipped — invalid index/sub/node '
@@ -5861,6 +5875,8 @@ class Bench:
 
     def _raw_pdo_frame(self, r: dict) -> tuple[int, bytes] | str:
         """(cob, data) a PDO row would put on the wire, or an error text."""
+        if self._raw_untargeted(r):
+            return self._RAW_NO_TARGET
         base = self._PDO_BASES.get(r.get("pdo") or "RxPDO1")
         node = self._raw_node(r)
         if base is None or node is None:
@@ -5895,12 +5911,14 @@ class Bench:
                 return
             raw_node = str(r.get("node", "")).strip()
             node: int | None = None  # empty/0 = broadcast to all nodes
-            if raw_node and raw_node != "0":
+            if raw_node:
                 try:
-                    node = int(raw_node, 0)
+                    node = int(raw_node, 16) if raw_node.lower().startswith("0x") else int(raw_node, 10)
                 except ValueError:
                     node = -1
-                if not 1 <= node <= 127:
+                if node == 0:
+                    node = None
+                elif not 1 <= node <= 127:
                     self.log(f'RAW  NMT send skipped — invalid node "{raw_node}"', "emcy0")
                     return
             self.bus.nmt(cmd, node)
