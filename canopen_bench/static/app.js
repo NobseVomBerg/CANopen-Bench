@@ -1029,7 +1029,10 @@ function SetupPage({ s }) {
             const hasVariant = !!e.variant_index;
             // a row for a state of a device: chosen over the plain row of its
             // identity while the device answers this value (core: _eds_for)
-            const when = e.when && e.when.index ? `${e.when.index}:${e.when.sub || '00'} = ${e.when.value}` : '';
+            const cond = (w) => `${w.index}:${w.sub || '00'}${w.value === undefined || w.value === '' ? ' answers' : ` = ${w.value}`}`;
+            const when = e.when && e.when.index ? cond(e.when) : '';
+            const also = (e.also || []).filter((a) => a.ident && a.when && a.when.index)
+              .map((a) => `${a.ident} where ${cond(a.when)}`).join('; ');
             const conflict = (e.conflict || []).length > 0;
             const conflictTitle = conflict
               ? `Identity conflict — same identity as ${e.conflict.join(', ')}. The newest file wins when matching devices${e.conflictWin ? ': this one' : ' — this file is shadowed'}.`
@@ -1046,7 +1049,7 @@ function SetupPage({ s }) {
                   style="border:1px solid var(--inp);background:var(--panel);color:var(--acc);font:600 10.5px ${MONO};border-radius:4px;padding:3px 5px;width:100%;box-sizing:border-box;text-align:center;outline:none" />
               </span>
               <span style="font-size:11px;color:var(--dim)">${e.dev}</span>
-              <span title=${conflict ? conflictTitle : when ? `Identity match: vendor · product code, and ${when} — a state of the device that answers with the same identity (its bootloader, say), looked at again after every boot-up` : 'Identity match: vendor · product code'} style="font:10.5px ${MONO};color:${conflict ? 'var(--amb)' : when ? 'var(--acc)' : 'var(--faint)'}">${e.ident}${when ? ' ⇄' : ''}</span>
+              <span title=${(conflict ? conflictTitle : when ? `Identity match: vendor · product code, and ${when} — a state of the device that answers with the same identity (its bootloader, say), looked at again after every boot-up` : 'Identity match: vendor · product code') + (also ? `. Also takes ${also} — a device answering as that product and still this one` : '')} style="font:10.5px ${MONO};color:${conflict ? 'var(--amb)' : when || also ? 'var(--acc)' : 'var(--faint)'}">${e.ident}${when ? ' ⇄' : ''}${also ? ' +' : ''}</span>
               <span onClick=${(ev) => { ev.stopPropagation(); setOpenVariant(openVariant === e.file ? null : e.file); }}
                 title="Configure per-device variant identification object"
                 style="font:10.5px ${MONO};color:${hasVariant ? 'var(--acc)' : 'var(--faint)'};cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${hasVariant ? `${e.variant_index}:${e.variant_sub || '00'}` : 'variant…'}</span>

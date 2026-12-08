@@ -55,7 +55,8 @@ class Db:
                 variant_map TEXT NOT NULL DEFAULT '{}',
                 display_slots TEXT NOT NULL DEFAULT '[]',
                 device_commands TEXT NOT NULL DEFAULT '[]',
-                state_when TEXT NOT NULL DEFAULT '{}')""")
+                state_when TEXT NOT NULL DEFAULT '{}',
+                also_when TEXT NOT NULL DEFAULT '[]')""")
             # migration for workspaces created before these columns existed
             cols = {r["name"] for r in c.execute("PRAGMA table_info(eds_files)")}
             if "device_commands" not in cols:
@@ -64,6 +65,9 @@ class Db:
             if "state_when" not in cols:
                 c.execute("ALTER TABLE eds_files ADD COLUMN "
                           "state_when TEXT NOT NULL DEFAULT '{}'")
+            if "also_when" not in cols:
+                c.execute("ALTER TABLE eds_files ADD COLUMN "
+                          "also_when TEXT NOT NULL DEFAULT '[]'")
 
     # -- kv --------------------------------------------------------------
     def get(self, key: str, default: Any = None) -> Any:
@@ -124,6 +128,7 @@ class Db:
             "display_slots": json.loads(r["display_slots"]),
             "device_commands": json.loads(r["device_commands"]),
             "when": json.loads(r["state_when"]),
+            "also": json.loads(r["also_when"]),
         } for r in rows]
 
     def eds_add(self, file: str, dev_name: str, ident: str, code: str = "", enabled: bool = True) -> None:
@@ -184,6 +189,14 @@ class Db:
         need different object dictionaries."""
         with self._lock, self._conn as c:
             c.execute("UPDATE eds_files SET state_when=? WHERE file=?", (json.dumps(when or {}), file))
+
+    def eds_set_also(self, file: str, also: list[dict]) -> None:
+        """Further identities this row takes, each with the object it needs
+        besides — ``[{ident, when}]``, or [] for none. For a device that
+        answers as another product, an older one it stands in for, and is
+        still this one: an object only it has tells the two apart."""
+        with self._lock, self._conn as c:
+            c.execute("UPDATE eds_files SET also_when=? WHERE file=?", (json.dumps(also or []), file))
 
     def eds_count(self, devices_only: bool = False) -> int:
         """Rows in the EDS registry.

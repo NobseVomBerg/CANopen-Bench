@@ -3853,6 +3853,8 @@ class Bench:
             self.db.eds_set_commands(e["file"], e["commands"])
         if e.get("when"):
             self.db.eds_set_when(e["file"], e["when"])
+        if e.get("also"):
+            self.db.eds_set_also(e["file"], e["also"])
         if variant := e.get("variant"):
             # where this device family keeps its variant number. The panel
             # lets an operator configure it per row; a family whose plugin
@@ -3887,6 +3889,7 @@ class Bench:
         """
         have = {e["file"]: e["device_commands"] for e in self.db.eds_list()}
         whens = {e["file"]: e["when"] for e in self.db.eds_list()}
+        alsos = {e["file"]: e["also"] for e in self.db.eds_list()}
         for p in self.plugins:
             try:
                 rows = list(p.seed_eds())
@@ -3909,6 +3912,9 @@ class Bench:
                 if e["file"] in whens and whens[e["file"]] != (e.get("when") or {}):
                     self.db.eds_set_when(e["file"], e.get("when") or {})
                     whens[e["file"]] = e.get("when") or {}
+                if e["file"] in alsos and alsos[e["file"]] != (e.get("also") or []):
+                    self.db.eds_set_also(e["file"], e.get("also") or [])
+                    alsos[e["file"]] = e.get("also") or []
 
     def _seed_base_eds(self) -> None:
         """Install the generic CiA 301 EDS and register it with no identity.
@@ -4059,8 +4065,17 @@ class Bench:
         conflicts. The row without one stays what the identity alone gets."""
         out: dict[str, list[dict]] = {}
         for e in self._eds_rows():
-            if e["enabled"] and e.get("when"):
+            if not e["enabled"]:
+                continue
+            if e.get("when"):
                 out.setdefault(normalize_identity(e["ident"]), []).append(e)
+            # another identity the row takes under a condition of its own
+            # (``also``): a device answering as an older product it stands in
+            # for, told apart by an object that older product does not have
+            for other in e.get("also") or []:
+                if other.get("ident") and other.get("when"):
+                    out.setdefault(normalize_identity(other["ident"]), []).append(
+                        {**e, "when": other["when"]})
         return out
 
     def _eds_for(self, node: int, ident: str, by_ident: dict | None = None,
@@ -4076,12 +4091,18 @@ class Bench:
         by_ident = self._eds_by_identity() if by_ident is None else by_ident
         states = self._eds_states() if states is None else states
         answers: dict[tuple[str, str], int | None] = {}
+        answered: dict[tuple[str, str], bool] = {}
         for e in states.get(key, []):
             when = e["when"]
             at = (str(when.get("index", "")), _subhex(when.get("sub", "00")))
             if at not in answers:
                 res = self.bus.sdo_read(node, *at)
                 answers[at] = _typed_number(res.value) if res.ok else None
+                answered[at] = res.ok
+            if str(when.get("value", "")).strip() == "":
+                if answered[at]:          # no value named: that the object answers is the state
+                    return e
+                continue
             try:
                 wanted = int(str(when.get("value", "")), 0)
             except ValueError:
@@ -4165,8 +4186,9 @@ class Bench:
             when = entry.get("when") or {}
             why = [f"identity {dev['ident']}"] if other else []
             if when:
+                value = str(when.get("value", "")).strip()
                 why.append(f"{when.get('index')}:{_subhex(when.get('sub', '00'))[2:]}"
-                           f" = {when.get('value')}")
+                           + (f" = {value}" if value else " answers"))
             self.log(f"EDS  node {node:02d} ⇒ {dev['eds']}"
                      f" ({', '.join(why) or 'the identity alone'}, after its boot-up)")
         if not other and dev["fw"] != before["fw"]:
