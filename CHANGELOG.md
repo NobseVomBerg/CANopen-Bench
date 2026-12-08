@@ -65,6 +65,10 @@ commit behind it.
 - EDS registry with identity matching (0x1018). A row can also be for a
   state of a device (`when: {index, sub, value}`): a bootloader that
   answers with the firmware's identity gets its own EDS
+- A row can take devices of another identity too, while an object answers
+  (`also: [{ident, when}]`): a device that answers as an older product it
+  stands in for stays what it is. A `when` without `value` asks only that
+  the object answers
 - A device that boots up is read again the way the scan read it, once
   nothing else talks to it: a bootloader under a product code of its own
   gets the EDS of that identity, a device on new firmware shows the new

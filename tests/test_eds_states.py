@@ -10,7 +10,7 @@ import pytest
 from conftest import connect_and_scan, write_seed_eds_files
 
 from canopen_bench.bus.interface import SdoResult
-from canopen_bench.core import Bench
+from canopen_bench.core import Bench, normalize_identity
 from canopen_bench.db import Db
 from canopen_bench.plugin import BenchPlugin
 
@@ -69,6 +69,47 @@ def test_a_state_row_is_no_conflict_and_no_device_of_its_own(bench):
     assert "Boot.eds" not in {e["file"] for e in bench._eds_by_identity().values()}
 
 
+#: an object the older product does not have: that it answers is the state
+ANSWERS = {"index": "0x2102", "sub": "10"}
+
+
+def _answering(bench, monkeypatch, nodes):
+    """0x2102:10 answers on ``nodes`` and is not there on the others."""
+    real = bench._demo_bus.sdo_read
+
+    def sdo_read(node, index, sub, timeout=None):
+        if int(str(index), 16) == 0x2102:
+            return (SdoResult(ok=True, value="0x0324") if node in nodes
+                    else SdoResult(ok=False, abort="0x06020000"))
+        return real(node, index, sub, timeout)
+    monkeypatch.setattr(bench._demo_bus, "sdo_read", sdo_read)
+
+
+def test_a_row_takes_another_identity_where_its_object_answers(bench, monkeypatch):
+    """A device that answers as an older product it stands in for, and is
+    still this one: the row names that identity and an object the older
+    product does not have (``also``). Where that object does not answer,
+    the device is the older product, and its own row decides."""
+    node, other = bench.devices[0]["node"], bench.devices[1]["node"]
+    older = _eds_of(bench, node)
+    bench.db.eds_write_file("zz_newer.eds", (bench.db.eds_dir / older).read_text())
+    bench.db.eds_add("zz_newer.eds", "Newer", "0x1·0x2", "NEW")
+    bench.db.eds_set_also("zz_newer.eds", [{"ident": bench.devices[0]["ident"], "when": ANSWERS}])
+    _answering(bench, monkeypatch, {node})
+    connect_and_scan(bench)
+    assert _eds_of(bench, node) == "zz_newer.eds"
+    assert _eds_of(bench, other) == older              # same identity, no such object
+
+
+def test_a_row_that_takes_another_identity_is_no_conflict(bench, monkeypatch):
+    first = bench.devices[0]
+    bench.db.eds_write_file("zz_newer.eds", (bench.db.eds_dir / first["eds"]).read_text())
+    bench.db.eds_add("zz_newer.eds", "Newer", "0x1·0x2", "NEW")
+    bench.db.eds_set_also("zz_newer.eds", [{"ident": first["ident"], "when": ANSWERS}])
+    assert not bench._eds_conflicts()
+    assert bench._eds_by_identity()[normalize_identity(first["ident"])]["file"] == first["eds"]
+
+
 def test_a_boot_up_has_the_eds_looked_at_again_once_nothing_else_talks_to_the_device(bench, monkeypatch):
     import canopen_bench.core as core
     monkeypatch.setattr(core, "EDS_RECHECK_S", 0.0)
@@ -108,6 +149,26 @@ class _Family(BenchPlugin):
         return [{"file": "Fam.eds", "dev": "Fam", "ident": "0x1·0x2", "code": "FAM", "enabled": True},
                 {"file": "FamBoot.eds", "dev": "Fam boot", "ident": "0x1·0x2", "code": "FAM",
                  "enabled": True, "when": self.when}]
+
+
+class _Newer(BenchPlugin):
+    name = "newer"
+
+    def __init__(self, also):
+        self.also = also
+
+    def seed_eds(self):
+        return [{"file": "Newer.eds", "dev": "Newer", "ident": "0x1·0x2", "code": "NEW",
+                 "enabled": True, "also": self.also}]
+
+
+def test_a_plugin_says_which_other_identities_a_row_takes_and_keeps_saying_it(tmp_path):
+    db = Db(tmp_path / "a.db")
+    also = [{"ident": "0x1·0x1", "when": ANSWERS}]
+    Bench(db, plugins=[_Newer(also)])
+    assert {e["file"]: e for e in db.eds_list()}["Newer.eds"]["also"] == also
+    Bench(db, plugins=[_Newer([])])                    # the next start, a plugin without it
+    assert {e["file"]: e for e in db.eds_list()}["Newer.eds"]["also"] == []
 
 
 def test_a_plugin_says_which_state_a_row_is_for_and_keeps_saying_it(tmp_path):
