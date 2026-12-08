@@ -1351,8 +1351,10 @@ function ObjectsPage({ s, ui, setUi }) {
   // fixed columns must leave room for star+Read+Write (last col); NAME is
   // the only flexible one and may wrap long identifiers inside its cell
   const cols = '62px 30px minmax(120px,1fr) 40px 34px minmax(200px,260px) 132px';
+  // the row has no headline, so each field names itself on hover
+  const rawTitle = { i: 'Index', s: 'SubIndex', l: 'Length (bytes)', v: 'Value' };
   const rawInp = (r, ri, field, width) => html`
-    <${SyncInput} value=${r[field]} onCommit=${(v) => send('raw_update', { row: ri, field, value: v })}
+    <${SyncInput} value=${r[field]} title=${rawTitle[field]} onCommit=${(v) => send('raw_update', { row: ri, field, value: v })}
       style="border:1px solid var(--inp);background:var(--panel);color:var(--tx);border-radius:5px;padding:5px 8px;font:11.5px ${MONO};width:${width}px;outline:none" />`;
 
   const fav = s.favorites;
