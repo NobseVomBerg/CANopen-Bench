@@ -1092,6 +1092,12 @@ class Bench:
         #: file's origin is known; empty for a file nobody ships.
         self._tc_owner: dict[str, str] = {}
         self._flow_owner: dict[str, str] = {}
+        #: everybody who ships a flow, by file name: plugin names, "" for
+        #: this package. Several where plugins of one family bring the same
+        #: file from a package they share — ``_flow_owner`` keeps one of
+        #: them, which is enough to find the headers and not enough to say
+        #: whose devices the procedure is for. Empty for a file nobody ships.
+        self._flow_shippers: dict[str, list[str]] = {}
         self.adapter_cards = ([c for p in self.plugins for c in p.adapters()]
                               + data.adapters_for(sys.platform))
         extra_backends = {key: backend for p in self.plugins
@@ -4363,6 +4369,7 @@ class Bench:
         self.flows_dir.mkdir(parents=True, exist_ok=True)
         sources: list[tuple[Path, str | None]] = [(Path(__file__).parent / "flows", None)]
         sources += [(d, p.name) for p in self.plugins for d in p.flow_dirs()]
+        written: dict[str, bytes] = {}
         for packaged, plugin in sources:
             if not packaged.is_dir():
                 continue
@@ -4372,6 +4379,16 @@ class Bench:
                     self._flow_owner[src.name] = plugin
                 dst = self.flows_dir / src.name
                 data = src.read_bytes()
+                # the same file from a second package has two shippers; a
+                # different one under the same name replaces the first, and
+                # whoever shipped that is no longer who the workspace has
+                # the procedure from
+                if written.get(src.name) != data:
+                    self._flow_shippers[src.name] = []
+                written[src.name] = data
+                shipper = plugin or ""
+                if shipper not in self._flow_shippers[src.name]:
+                    self._flow_shippers[src.name].append(shipper)
                 if not dst.is_file() or dst.read_bytes() != data:
                     dst.write_bytes(data)
 
@@ -4423,6 +4440,19 @@ class Bench:
         return [{"file": name, "label": head["button"]}
                 for name, head in self._flow_headers().items()
                 if head["button"] and not head["production"]]
+
+    def _flow_origins(self) -> dict[str, list[str]]:
+        """``{file: [plugin name, ...]}`` for the flows a package ships —
+        "" stands for the bench itself. A file missing here is the
+        workspace's own, shipped by nobody.
+
+        A procedure addresses the devices of whoever wrote it: the frames
+        in a vendor's flow are that family's, and the name on the row says
+        "button-teach" or "fastscan", not for which devices. Which packages
+        brought the file is the one thing the tool does know about that.
+        """
+        return {f: list(self._flow_shippers[f]) for f in self._flow_files()
+                if self._flow_shippers.get(f)}
 
     def _flow_headers(self) -> dict[str, dict]:
         """``{file: header}`` of every flow in the folder, as
@@ -8553,6 +8583,7 @@ class Bench:
             "mc": self.mc | {"ref": self.mc_ref, "hbLost": sorted(self._hb_lost),
                              "teach": self.teach, "flows": self._addressing_flows(),
                              "flowNames": {f: head["name"] for f, head in self._flow_headers().items()},
+                             "flowFrom": self._flow_origins(),
                              "procedures": self._flow_buttons()},
             "production": self._production_flows(),
             "paths": self.paths | {"eds": str(self.db.eds_dir)},

@@ -468,6 +468,50 @@ def test_every_flow_is_listed_by_its_name(teach_bench):
     assert names["marker.yaml"] == "put a marker on the bus"
 
 
+def test_every_flow_says_who_ships_it(tmp_path):
+    """A procedure addresses the devices of whoever wrote it, and its name
+    says "button-teach" or "fastscan", not for which devices. The package
+    the file came from is what the tool knows about that: a plugin's, the
+    bench's own (""), or a file only this workspace has, which nobody
+    ships and which is therefore not in the list."""
+    bench = Bench(Db(tmp_path / "x.db"), plugins=[_FlowOnlyPlugin(_vendor_flow(tmp_path))])
+    _write_flow(bench, "my_own.yaml", 'id: "own"\nname: "mine"\nsteps:\n  - log: "hi"\n')
+    origins = bench.snapshot()["mc"]["flowFrom"]
+    assert origins["acme_buttons.yaml"] == ["flowonly"]
+    assert origins["lss_standard.yaml"] == [""]
+    assert "my_own.yaml" not in origins
+
+
+class _SiblingPlugin(_FlowOnlyPlugin):
+    name = "sibling"
+
+
+def test_a_flow_two_plugins_bring_names_both(tmp_path):
+    """Two plugins of one family hand out the same file from a package
+    they share. The procedure is for the devices of both, and naming the
+    one that happened to be loaded last would send the reader to the
+    wrong half of the family."""
+    flows = _vendor_flow(tmp_path)
+    bench = Bench(Db(tmp_path / "x.db"),
+                  plugins=[_FlowOnlyPlugin(flows), _SiblingPlugin(flows)])
+    assert bench.snapshot()["mc"]["flowFrom"]["acme_buttons.yaml"] == ["flowonly", "sibling"]
+
+
+def test_a_different_file_under_the_same_name_is_the_later_plugins(tmp_path):
+    """The later plugin's file is the one that ends up in the workspace,
+    so it is the only one the procedure there can be said to come from."""
+    first = _vendor_flow(tmp_path)
+    other = tmp_path / "other_src"
+    other.mkdir()
+    (other / "acme_buttons.yaml").write_text(
+        'id: "vendor"\nname: "another addressing"\nsteps:\n  - log: "ho"\n', encoding="utf-8")
+    bench = Bench(Db(tmp_path / "x.db"),
+                  plugins=[_FlowOnlyPlugin(first), _SiblingPlugin(other)])
+    snap = bench.snapshot()["mc"]
+    assert snap["flowNames"]["acme_buttons.yaml"] == "another addressing"
+    assert snap["flowFrom"]["acme_buttons.yaml"] == ["sibling"]
+
+
 def test_a_procedure_runs_by_name_without_becoming_the_chosen_one(teach_bench):
     """Which procedure machine control falls back on is one choice, which
     one addresses the bus right now is another."""

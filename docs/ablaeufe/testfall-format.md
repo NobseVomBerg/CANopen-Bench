@@ -54,8 +54,10 @@ Eine Prozedur, die jemand auf Tastendruck braucht — ein einzelnes Gerät
 auf eine bekannte Node-ID zwingen, eine Familie in einen Servicemodus
 setzen — ist eine Folge von Frames wie das Adressierungsverfahren auch.
 Das Einzige, was das Werkzeug nicht selbst herausfinden kann, ist ihr
-Name: `button:` ist die Aufschrift, und die Datei bekommt in der
-Box „Addressing" einen eigenen Knopf.
+Name: `button:` ist ihr Kurzname, und die Datei bekommt in der
+Box „Addressing" eine eigene Zeile mit dem Knopf „Run once". Der Kurzname
+steht im Tooltip des Knopfs und, während der Ablauf läuft, über dessen
+Fortschritt.
 
 Ein Lauf über diesen Knopf verteilt **keine** Session-Identität,
 übernimmt nichts als Soll-Zustand und verifiziert danach nichts — er
@@ -64,8 +66,8 @@ Ablauf, der `$session` braucht, ist das Adressierungsverfahren und gehört
 auf dessen Knopf, wo die Session entsteht.
 
 Eine Datei ist das eine **oder** das andere: ein Ablauf mit `button:`
-lässt sich nicht als Verfahren der Maschinensteuerung wählen (● in der Box
-„Addressing"). Auto-Re-Adressierung
+lässt sich nicht als Verfahren der Maschinensteuerung wählen („Re-address
+with" in den Optionen der Box „Machine control"). Auto-Re-Adressierung
 startet das ausgewählte Verfahren von sich aus, auf einem Bus mit allen
 Geräten daran — eine Prozedur, die ein Gerät auf eine feste Node-ID legt,
 darf von dort nicht erreichbar sein.
