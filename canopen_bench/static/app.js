@@ -1338,7 +1338,6 @@ function ObjectsPage({ s, ui, setUi }) {
     window.addEventListener('mouseup', up);
   };
   const selDevs = s.devices.filter((d) => d.sel);
-  const targetNode = selDevs[0] ? selDevs[0].node : 1;
   const mirrorNode = selDevs[0] ? String(selDevs[0].node).padStart(2, '0') : '—';
   const vals = s.objects.vals;
   // the area to show: the one picked, while this EDS has it; otherwise the
@@ -1563,13 +1562,16 @@ function ObjectsPage({ s, ui, setUi }) {
         <div style="display:flex;align-items:center;gap:8px">
           <span style="font-weight:600;font-size:11px;color:var(--dim)">RAW SDO · PDO · NMT</span>
           <span style="font:10px ${MONO};color:var(--faint)">autosaved · restored on next start</span>
-          <span style="margin-left:auto;font:10.5px ${MONO};color:var(--faint)" title="used when a row's NODE field is empty">default target: node ${mirrorNode}</span>
+          <span style="margin-left:auto;font:10.5px ${MONO};color:${selDevs[0] ? 'var(--faint)' : 'var(--amb)'}" title="used when a row's NODE field is empty">${selDevs[0] ? `default target: node ${mirrorNode}` : 'no target — tick a device or fill NODE'}</span>
           <span class="hv" onClick=${() => send('raw_remove')} style="width:20px;height:20px;display:grid;place-items:center;border:1px solid var(--inp);border-radius:4px;color:var(--mid);cursor:pointer;font-weight:700">−</span>
           <span style="font:600 11px ${MONO};color:var(--mid)">${raw.length}</span>
           <span class="hv" onClick=${() => send('raw_add')} style="width:20px;height:20px;display:grid;place-items:center;border:1px solid var(--inp);border-radius:4px;color:var(--mid);cursor:pointer;font-weight:700">+</span>
         </div>
         ${raw.map((r, ri) => {
           const type = r.type || 'sdo';
+          // a filled NODE beats the header's default target, so the field says so —
+          // except on an NMT row, where empty means all nodes and its title says that
+          const own = String(r.node || '').trim();
           const selStyle = `border:1px solid var(--inp);background:var(--panel);color:var(--tx);border-radius:5px;padding:4px 5px;font:11px ${MONO};outline:none`;
           const rawSel = (field, value, options, width) => html`
             <${OptionSelect} value=${value} options=${options} style=${`${selStyle};width:${width}px`}
@@ -1578,10 +1580,13 @@ function ObjectsPage({ s, ui, setUi }) {
           return html`
           <div style="display:flex;align-items:center;gap:8px">
             ${rawSel('type', type, [['sdo', 'SDO'], ['pdo', 'PDO'], ['nmt', 'NMT']], 58)}
-            <${SyncInput} value=${r.node || ''} title="node-id for this row — empty = selected device${type === 'nmt' ? ', 0/empty = all nodes' : ''}"
+            <${SyncInput} value=${r.node || ''}
+              title=${own && type !== 'nmt'
+                ? `this row goes to node ${own}, whichever device is ticked — empty the field to follow the selected device`
+                : `node-id for this row — empty = selected device${type === 'nmt' ? ', 0/empty = all nodes' : ''}`}
               placeholder=${type === 'nmt' ? 'all' : mirrorNode}
               onCommit=${(v) => send('raw_update', { row: ri, field: 'node', value: v })}
-              style="border:1px solid var(--inp);background:var(--panel);color:var(--tx);border-radius:5px;padding:5px 8px;font:11.5px ${MONO};width:36px;outline:none;text-align:center" />
+              style="border:1px solid ${own ? 'var(--acc)' : 'var(--inp)'};background:var(--panel);color:${own ? 'var(--acc)' : 'var(--tx)'};border-radius:5px;padding:5px 8px;font:11.5px ${MONO};width:36px;outline:none;text-align:center" />
             ${type === 'sdo' && html`
               ${rawInp(r, ri, 'i', 64)}${rawInp(r, ri, 's', 34)}${rawInp(r, ri, 'l', 28)}${rawInp(r, ri, 'v', 110)}
               <span class="hv-b" onClick=${() => send('raw_read', { row: ri })} style="${btn.acc}font-size:11px;padding:5px 12px;border-radius:5px;cursor:pointer">Read</span>
