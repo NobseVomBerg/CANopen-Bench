@@ -81,6 +81,9 @@ class SymbolTables:
     #: headers needs it — "Flagregister ..." is a machine-readable fact
     #: about the table that nothing else in the file states.
     descriptions: dict[str, str] = field(default_factory=dict)
+    #: what could not be read, and one origin's own headers contradicting each
+    #: other. Two origins that disagree are no error: that is two device
+    #: families, recorded in ``ambiguous`` and reported once by the bench
     errors: list[str] = field(default_factory=list)
     ambiguous: dict[str, list[Symbol]] = field(default_factory=dict)
     #: origin -> every symbol it defines, in the order read. The merge above
@@ -189,14 +192,25 @@ def _add(tables: SymbolTables, sym: Symbol) -> None:
     A name already refused stays refused. Dropped from the index, it would
     otherwise be free for a third definition to claim, and the bare name
     would resolve again — to whichever origin happened to be read last.
+
+    Such a clash is an error only where the new definition contradicts one
+    of the same origin: that origin's headers disagree with themselves, and
+    nothing can be scoped away there. Between two origins it is what two
+    device families look like. ``ambiguous`` is the record, ``value()``
+    still refuses the bare name with the full explanation where one is
+    used, and the bench reports it in one line rather than once per name
+    (``Bench._load_symbols``).
     """
     if sym.table:
         tables.tables.setdefault(sym.table, {})[sym.name] = sym
     listed = tables.ambiguous.get(sym.name)
     if listed is not None:
-        if all(known.value != sym.value for known in listed):
+        # what this origin has said before: a value it already said is not
+        # news, and one that only another origin said does not excuse it
+        own = [known for known in listed if known.origin == sym.origin]
+        if own and all(known.value != sym.value for known in own):
             tables.errors.append(
-                f'"{sym.name}" defined as {listed[-1].value} in {listed[-1].source} and '
+                f'"{sym.name}" defined as {own[-1].value} in {own[-1].source} and '
                 f"{sym.value} in {sym.source} — qualify it as <origin>:{sym.name}")
         listed.append(sym)
         return
@@ -206,9 +220,10 @@ def _add(tables: SymbolTables, sym: Symbol) -> None:
     elif prev.value != sym.value:
         tables.ambiguous.setdefault(sym.name, []).extend([prev, sym])
         del tables.by_name[sym.name]
-        tables.errors.append(
-            f'"{sym.name}" defined as {prev.value} in {prev.source} and '
-            f"{sym.value} in {sym.source} — qualify it as <origin>:{sym.name}")
+        if prev.origin == sym.origin:
+            tables.errors.append(
+                f'"{sym.name}" defined as {prev.value} in {prev.source} and '
+                f"{sym.value} in {sym.source} — qualify it as <origin>:{sym.name}")
 
 
 # -- expression evaluation --------------------------------------------------
