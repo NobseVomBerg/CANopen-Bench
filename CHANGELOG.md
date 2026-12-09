@@ -137,6 +137,9 @@ commit behind it.
 - `expect_no_frame {cob, timeout}`: no frame on that COB-ID for so long
 - `wait_for` can keep what it heard (`value_into: Rn`), and `wait` can
   take its length from a register (`{ms: Rn}`)
+- `wait_for` takes a `text` for the person at the bench: it shows as a
+  dialog while the step waits and closes by itself when the frame or
+  state comes, so an action on the device needs no OK
 - The Result filter's `not run · 30 d` lists the cases with no run in
   that window; a SKIP does not count as a run
 - With several device families in one bench, the test list shows the

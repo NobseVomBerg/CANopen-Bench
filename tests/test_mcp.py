@@ -143,6 +143,16 @@ def test_psu_sets_and_reports_back_and_says_when_there_is_none(tmp_path):
     assert not failed and got["psu"]["channels"][0]["volt"] == 24.0 and got["psu"]["output"]
 
 
+def test_tests_answer_leaves_a_wait_to_the_device(bench):
+    # a wait_for with a text ends when the device answers; an ok from here
+    # would say the person at the bench did what nobody saw happen
+    bench.manual_prompt = {"tid": "0001", "text": "Press the key", "kind": "wait"}
+    out, err = call(bench, "tests_answer", choice="ok")
+    assert err and "closes by itself" in str(out)
+    out, err = call(bench, "tests_answer", choice="cancel")
+    assert not err
+
+
 def test_testcase_check_uses_the_bench_parser(bench):
     ok, _ = call(bench, "testcase_check", text=PASS_TC, filename="TC0001_x.yaml")
     assert ok["ok"] and ok["steps"] == 1

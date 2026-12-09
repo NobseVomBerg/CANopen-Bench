@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import csv
 import email.parser
 import importlib
@@ -586,8 +587,10 @@ def _step_text(key: str, val) -> str:
             parts = [f"{c} = {_frame_text(_hex_bytes(d) or b'') or d}" if d else str(c)
                      for c, d in zip(cobs, datas)] if len(datas) == len(cobs) \
                 else [str(c) for c in cobs]
-            return f"wait for frame {' or '.join(parts)}"
-        return f"wait for heartbeat {val['heartbeat']}"
+            line = f"wait for frame {' or '.join(parts)}"
+        else:
+            line = f"wait for heartbeat {val['heartbeat']}"
+        return line + (f" — {val['text']}" if val.get("text") else "")
     if key == "can_send":
         return f"send frame {val['cob']}"
     if key == "lss_assign":
@@ -6222,25 +6225,34 @@ class Bench:
             self.running = False
             self.log("RUN  stopped by user")
 
-    async def _prompt(self, prompt: dict, timeout: float) -> str | None:
-        """Put a question on the screen and wait for the person at the bench.
-
-        Returns their answer ("ok" | "no" | "cancel"), or None on timeout.
-        One waiting mechanism for all three prompt kinds — a second one
-        would be a second way to leave the run stuck with no dialog.
+    @contextlib.contextmanager
+    def _showing(self, prompt: dict):
+        """A prompt on the screen for as long as the block runs; yields the
+        event an answer sets. The one way a prompt gets on and off the
+        screen, for every kind — a second one would be a second way to
+        leave the run stuck with no dialog.
         """
         self.manual_prompt = prompt
         self._manual_event = asyncio.Event()
         self._manual_result, self._manual_value = "cancel", ""
         self._changed()
         try:
-            await asyncio.wait_for(self._manual_event.wait(), timeout)
-        except asyncio.TimeoutError:
-            return None
+            yield self._manual_event
         finally:
             self.manual_prompt = None
             self._manual_event = None
             self._changed()
+
+    async def _prompt(self, prompt: dict, timeout: float) -> str | None:
+        """Put a question on the screen and wait for the person at the bench.
+
+        Returns their answer ("ok" | "no" | "cancel"), or None on timeout.
+        """
+        with self._showing(prompt) as answered:
+            try:
+                await asyncio.wait_for(answered.wait(), timeout)
+            except asyncio.TimeoutError:
+                return None
         return self._manual_result
 
     def act_manual_confirm(self, p: dict) -> None:
@@ -6256,6 +6268,10 @@ class Bench:
 
     def _answer(self, choice: str, p: dict) -> None:
         if self.manual_prompt and self._manual_event is not None:
+            # a wait ends when the device answers, not when somebody says
+            # it did: only Abort reaches it
+            if self.manual_prompt.get("kind") == "wait" and choice not in ("abort", "cancel"):
+                return
             self._manual_result = choice
             self._manual_value = str(p.get("value", ""))
             self._manual_event.set()
@@ -6990,6 +7006,22 @@ class Bench:
                 return "ok", ""
             return "fail", (f"expected no EMCY{_emcy_from(val)}, saw "
                             + ", ".join(_emcy_str(e) for e in hits[-3:]))
+        if key == "wait_for" and val.get("text"):
+            # Somebody at the bench does something to the device and the
+            # device answers: the dialog says what to do and goes when the
+            # answer comes. A `manual` in front of a plain wait_for asked
+            # for an OK nobody needed, and an answer that came while its
+            # dialog was open was past the wait's look-back by the time the
+            # wait began — the case failed a device that had done it right.
+            plain = {k: v for k, v in val.items() if k != "text"}
+            with self._showing({"tid": tc.id, "text": str(val["text"]),
+                                "kind": "wait"}) as answered:
+                status, info = await self._exec_one(
+                    tc, key, plain, node, regs, builtins,
+                    lambda: should_stop() or answered.is_set())
+            if (status, info) == ("error", "aborted") and not should_stop():
+                return "error", "wait_for aborted at the bench"
+            return status, info
         if key == "wait_for":
             timeout = float(val["timeout"])
             loop = asyncio.get_running_loop()

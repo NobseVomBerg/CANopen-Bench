@@ -127,6 +127,9 @@ asyncio-Task pro Lauf** ersetzt (nicht durch mehr Tick-Logik):
 - `manual`-Schritte setzen den Zustand `waiting_operator` mit dem
   Anweisungstext; die UI zeigt einen Bestätigen/Abbrechen-Dialog, der
   über neue Aktionen `act_manual_confirm` / `act_manual_abort` auflöst.
+- Ein `wait_for` mit `text` zeigt den Text im selben Kasten, nur mit
+  Abbrechen: der Kasten geht von selbst, sobald das Frame oder der
+  Zustand da ist, auf den der Schritt wartet.
 - Nur die Tests-Seite ist auf den Executor umgestellt; SWDL- und
   Trace-Simulation in der Tick-Loop bleiben unberührt.
 
@@ -143,7 +146,7 @@ asyncio-Task pro Lauf** ersetzt (nicht durch mehr Tick-Logik):
 |---|---|---|
 | PASS | alle Schritte erfolgreich | nein |
 | FAIL | eine Erwartung (`expect`/`expect_abort`/`wait_for`) nicht erfüllt | ja |
-| ERROR | technischer Fehler: Ausnahme, Verbindungsverlust, `manual`-Timeout/-Abbruch, Datei fehlerhaft | ja |
+| ERROR | technischer Fehler: Ausnahme, Verbindungsverlust, `manual`-Timeout/-Abbruch, Abbruch im Dialog eines `wait_for` mit `text`, Datei fehlerhaft | ja |
 | SKIP | Vorbedingung nicht erfüllt — Testfall nicht ausgeführt | nein |
 
 ## Fehlerpfade
