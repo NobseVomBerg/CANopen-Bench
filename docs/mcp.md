@@ -54,7 +54,11 @@ Another port or host: the URL is the bench's address plus `/mcp`.
 
 Long work — a test run, a firmware download — starts and returns. With
 `wait_s` the call waits for the end (up to ten minutes), otherwise
-`tests_status` / `bench_status` tell how far it got.
+`tests_status` / `bench_status` tell how far it got. A test run comes back
+early when a case asks the person at the bench something. A prompt of
+kind `wait` (a `wait_for` with a `text`) asks nothing: the call comes back
+once when it appears, so that the assistant can say what it asks for, and
+a `tests_status` with `wait_s` while it is open waits until it has gone.
 
 ## Security
 
