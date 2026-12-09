@@ -173,6 +173,9 @@ commit behind it.
 - `swdl` takes several devices in one run and uses the transfer the
   installed strategy prefers; `firmware_upload` copies a file from the
   bench's computer into the library
+- `tests_status` with `wait_s` waits through a dialog that closes by
+  itself (a `wait_for` with a `text`) once it has reported it, instead
+  of returning at once again
 
 #### Plugins
 

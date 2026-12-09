@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 
 import pytest
 from conftest import connect_and_scan, write_seed_eds_files
@@ -129,6 +130,30 @@ def test_tests_run_waits_for_the_result_and_leaves_the_pages_selection_alone(ben
     got, failed = call(bench, "tests_run", ids=["0001"], node=1, wait_s=10)
     assert not failed and got["running"] is False and got["results"] == {"0001": "PASS"}
     assert bench.test_sel == {"something"}
+
+
+WAIT_TC = """\
+id: "0002"
+name: "the device answers what the operator did"
+steps:
+  - wait_for: {cob: "0x705", data: "00", timeout: 5.0, text: "Press the key"}
+"""
+
+
+def test_tests_status_waits_through_a_wait_prompt_it_has_already_reported(bench):
+    Path(bench.paths["tc"], "TC0002_wait.yaml").write_text(WAIT_TC)
+    bench.dispatch("tc_rescan", {})
+
+    async def go():
+        # the first call comes back when the dialog appears, so that the
+        # assistant can say what it asks for ...
+        got = await mcp.tests_run(bench, {"ids": ["0002"], "node": 1, "wait_s": 5})
+        assert got["running"] and got["prompt"]["kind"] == "wait"
+        # ... and the next one waits until the device has answered
+        asyncio.get_running_loop().call_later(0.5, bench.bus.queue_raw, 0x705, b"\x00")
+        return await mcp.tests_status(bench, {"wait_s": 5})
+    got = asyncio.run(go())
+    assert got["running"] is False and got["results"] == {"0002": "PASS"}
 
 
 def test_psu_sets_and_reports_back_and_says_when_there_is_none(tmp_path):

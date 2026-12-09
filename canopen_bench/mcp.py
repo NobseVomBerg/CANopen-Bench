@@ -56,7 +56,8 @@ the devices, bus connection and power supply its web page shows, and the page sh
   CANopen-Bench repository.
 - Test runs and firmware downloads start and return; pass wait_s to wait, or ask tests_status /
   bench_status later. A case can stop and ask the person at the bench (tests_status shows the prompt):
-  answer only with what the user told you.
+  answer only with what the user told you. A prompt of kind wait needs no answer: tell the user what it
+  says; tests_status with wait_s then waits until the device has answered.
 - The trace records every frame on the bus; trace lists frames, trace_timing measures how regularly one
   COB-ID arrives (heartbeats, PDOs).
 - Writes, NMT commands, supply settings and downloads act on real hardware. Do what the user asked."""
@@ -185,6 +186,15 @@ def _swdl_status(b) -> dict:
             "progress": {str(k): round(v) for k, v in b.swdl_prog.items()},
             "phase": {str(k): v for k, v in b.swdl_phase.items()},
             "error": {str(k): v for k, v in b.swdl_err.items()}}
+
+
+def _run_goes_on(b, seen=None) -> bool:
+    """Whether a call with wait_s keeps waiting. A prompt ends the wait,
+    except a wait prompt the caller has seen already: it needs nobody's
+    answer and goes by itself when the device answers, and returning on
+    it again would only make the caller ask again and again."""
+    p = b.manual_prompt
+    return b.running and (not p or (p is seen and p.get("kind") == "wait"))
 
 
 async def _wait(cond, wait_s) -> None:
@@ -397,12 +407,13 @@ async def tests_run(b, a):
         b.test_sel, b.repeat_case, b.repeat_run = kept
     if not b.running:
         raise ValueError(f"the run did not start: {_log_since(b, before)}")
-    await _wait(lambda: b.running and not b.manual_prompt, a.get("wait_s"))
+    await _wait(lambda: _run_goes_on(b), a.get("wait_s"))
     return _run_status(b)
 
 
 async def tests_status(b, a):
-    await _wait(lambda: b.running and not b.manual_prompt, a.get("wait_s"))
+    seen = b.manual_prompt
+    await _wait(lambda: _run_goes_on(b, seen), a.get("wait_s"))
     return _run_status(b)
 
 
@@ -594,7 +605,9 @@ TOOLS = [
              "repeat": {"type": "integer", "description": "runs per case, default 1"}, **_WAIT},
             ("ids",)),
     McpTool("tests_status", "State of the test run: progress, results, a question waiting for the "
-            "person at the bench, the last report.", tests_status, dict(_WAIT), read_only=True),
+            "person at the bench, the last report. With wait_s it returns early for a question; a "
+            "wait prompt that is already showing is waited through.", tests_status, dict(_WAIT),
+            read_only=True),
     McpTool("tests_stop", "Stop the test run.", tests_stop),
     McpTool("tests_answer", "Answer the question a test case is waiting on (tests_status shows it): "
             "ok / no / cancel, and the value for an input prompt. A prompt of kind wait is no "
