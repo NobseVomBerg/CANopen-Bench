@@ -530,6 +530,68 @@ def test_wait_for_value_into_is_as_wide_as_the_frame(tc_bench):
     assert tc_bench.results == {"0055": "PASS"}
 
 
+# -- wait_for with a text: a dialog while it waits, gone with the answer ---
+
+WAIT_TEXT_TC = """\
+id: "0405"
+name: "the device answers what the operator did"
+steps:
+  - wait_for: {cob: "0x705", data: "00", timeout: 2.0, text: "Press the key on the device"}
+  - log: "answered"
+"""
+
+WAIT_TEXT_SHORT_TC = """\
+id: "0406"
+name: "nobody presses the key"
+steps:
+  - wait_for: {cob: "0x705", data: "00", timeout: 0.3, text: "Press the key on the device"}
+"""
+
+
+def test_wait_for_with_text_shows_it_and_closes_when_the_frame_comes(tc_bench):
+    _add_tc(tc_bench, "TC0405_wait_text.yaml", WAIT_TEXT_TC)
+    shown = []
+
+    def device_answers(bench):
+        # the frame comes only once the dialog is up, as it does when
+        # somebody reads it and presses the key
+        if bench.manual_prompt and not shown:
+            shown.append(dict(bench.manual_prompt))
+            bench.bus.queue_raw(0x705, b"\x00")
+    run_selected(tc_bench, {"0405"}, during=device_answers)
+    assert tc_bench.results == {"0405": "PASS"}
+    assert shown == [{"tid": "0405", "text": "Press the key on the device", "kind": "wait"}]
+    assert tc_bench.manual_prompt is None
+
+
+def test_wait_for_with_text_aborted_at_the_bench_is_an_error(tc_bench):
+    _add_tc(tc_bench, "TC0405_wait_text.yaml", WAIT_TEXT_TC)
+    tc_bench.stop_on_err = False
+    run_selected(tc_bench, {"0405"},
+                 during=lambda b: b.manual_prompt and b.dispatch("manual_abort", {}))
+    assert tc_bench.results == {"0405": "ERROR"}
+    assert any("wait_for aborted at the bench" in ln["msg"] for ln in tc_bench.logs)
+
+
+def test_an_ok_does_not_end_a_wait_for_with_text(tc_bench):
+    # only the device ends it: an OK from a page or a tool would say that
+    # somebody did what nobody saw happen
+    _add_tc(tc_bench, "TC0406_wait_text_short.yaml", WAIT_TEXT_SHORT_TC)
+
+    def say_ok(bench):
+        if bench.manual_prompt:
+            bench.dispatch("manual_confirm", {})
+            bench.dispatch("manual_answer", {"choice": "ok"})
+    run_selected(tc_bench, {"0406"}, during=say_ok)
+    assert tc_bench.results == {"0406": "FAIL"}
+    assert tc_bench.manual_prompt is None
+
+
+def test_the_line_of_a_wait_for_with_text_carries_the_text():
+    line = _step_text("wait_for", {"cob": "0x705", "data": "00", "timeout": 1, "text": "Press it"})
+    assert line.startswith("wait for frame 0x705") and line.endswith(" — Press it")
+
+
 # -- a wait that times out has to say what the bus did carry ---------------
 
 WAIT_FOR_PREFIX_TC = """\

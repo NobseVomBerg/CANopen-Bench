@@ -354,6 +354,19 @@ def test_parse_wait_for_value_into_invalid_register_rejected():
     assert tc.error and "invalid value_into" in tc.error
 
 
+def test_parse_wait_for_takes_a_text_for_the_operator_in_both_forms():
+    for step in ('wait_for: {cob: "0x705", data: "00", timeout: 30, text: "Press the key"}',
+                 'wait_for: {heartbeat: operational, timeout: 5, text: "Switch it on"}'):
+        tc = parse_testcase(f'id: "1"\nname: x\nsteps:\n  - {step}\n', "TC1_x.yaml")
+        assert tc.error is None, step
+
+
+def test_parse_wait_for_rejects_an_empty_text():
+    text = 'id: "1"\nname: x\nsteps:\n  - wait_for: {cob: "0x705", timeout: 1, text: " "}\n'
+    tc = parse_testcase(text, "TC1_x.yaml")
+    assert tc.error and "text" in tc.error
+
+
 def test_parse_wait_for_frame_form_still_rejects_unknown_field():
     # regression: adding `into`/`value_into` to the allowlist must not
     # accidentally widen it beyond {cob, timeout, data, on_timeout, into,

@@ -414,6 +414,9 @@ def tests_stop(b, a):
 def tests_answer(b, a):
     if not b.manual_prompt:
         raise ValueError("no test case is waiting for an answer")
+    if b.manual_prompt.get("kind") == "wait" and a["choice"] != "cancel":
+        raise ValueError("the case is waiting for the device, not for an answer: the prompt "
+                         "closes by itself when the device answers, and cancel ends the wait")
     b.dispatch("manual_answer", {"choice": a["choice"], "value": a.get("value", "")})
     return {"ok": True}
 
@@ -594,7 +597,9 @@ TOOLS = [
             "person at the bench, the last report.", tests_status, dict(_WAIT), read_only=True),
     McpTool("tests_stop", "Stop the test run.", tests_stop),
     McpTool("tests_answer", "Answer the question a test case is waiting on (tests_status shows it): "
-            "ok / no / cancel, and the value for an input prompt.", tests_answer,
+            "ok / no / cancel, and the value for an input prompt. A prompt of kind wait is no "
+            "question: it closes by itself when the device answers, and cancel ends it early.",
+            tests_answer,
             {"choice": {"type": "string", "enum": ["ok", "no", "cancel"]},
              "value": {"type": "string"}}, ("choice",)),
     McpTool("firmware_list", "Firmware files in the bench's library.", firmware_list, read_only=True),

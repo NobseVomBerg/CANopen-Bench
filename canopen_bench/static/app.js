@@ -1913,10 +1913,11 @@ function TestsPage({ s, ui, setUi }) {
   </div>`;
 }
 
-// The run is stopped, waiting for the person at the bench. Three shapes,
+// The run is stopped, waiting for the person at the bench. Four shapes,
 // one box: confirm ("done / abort"), ask ("yes / no / cancel" — where no
-// is a verdict about the device, not an aborted run) and adjust, which
-// reads an object, lets it be corrected, and writes it back.
+// is a verdict about the device, not an aborted run), adjust, which
+// reads an object, lets it be corrected, and writes it back, and wait,
+// which has no OK: it goes by itself when the device answers.
 const promptBtn = 'font-weight:600;padding:6px 12px;border-radius:6px;cursor:pointer;text-align:center';
 
 function OperatorPrompt({ p, what }) {
@@ -1946,6 +1947,9 @@ function OperatorPrompt({ p, what }) {
         <span class="hv-b" onClick=${() => send('manual_answer', { choice: 'ok' })} style="flex:1;${promptBtn};background:var(--grn);color:#fff">Yes</span>
         <span class="hv-b" onClick=${() => send('manual_answer', { choice: 'no' })} style="flex:1;${promptBtn};background:var(--red);color:#fff">No</span>
         <span class="hv" onClick=${() => send('manual_answer', { choice: 'cancel' })} style="${promptBtn};border:1px solid var(--inp);color:var(--mid)">Cancel</span>`}
+      ${kind === 'wait' && html`
+        <span style="flex:1;align-self:center;font-size:11px;color:var(--faint)">Closes by itself when the device answers.</span>
+        <span class="hv" onClick=${() => send('manual_abort')} style="${promptBtn};border:1px solid var(--inp);color:var(--red)">Abort</span>`}
       ${kind === 'adjust' && html`
         <span class="hv-b" onClick=${() => send('manual_answer', { choice: 'ok', value: val })} style="flex:1;${promptBtn};background:var(--grn);color:#fff">Write ✓</span>
         <span class="hv" onClick=${() => send('manual_answer', { choice: 'cancel' })} style="${promptBtn};border:1px solid var(--inp);color:var(--mid)">Cancel</span>`}

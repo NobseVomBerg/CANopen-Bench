@@ -341,9 +341,11 @@ def _check_step(step: object, extensions: dict | None = None) -> str | None:
             return "wait_for: needs a mapping"
         if "on_timeout" in val and not (isinstance(val["on_timeout"], str) and val["on_timeout"]):
             return "wait_for: on_timeout needs a target label"
+        if "text" in val and not (isinstance(val["text"], str) and val["text"].strip()):
+            return "wait_for: text needs the words for the person at the bench"
         if "cob" in val:  # frame form (v2)
-            if unknown := (set(val) - {"cob", "timeout", "data", "on_timeout", "into", "value_into"}
-                           - _NOTE):
+            if unknown := (set(val) - {"cob", "timeout", "data", "on_timeout", "into", "value_into",
+                                       "text"} - _NOTE):
                 return f"wait_for: unknown field(s) {sorted(unknown)}"
             if "timeout" not in val:
                 return "wait_for: missing timeout"
@@ -363,7 +365,7 @@ def _check_step(step: object, extensions: dict | None = None) -> str | None:
             if isinstance(data, list) and len(data) != len(cobs):
                 return "wait_for: cob and data lists must be the same length"
             return None
-        if unknown := set(val) - {"heartbeat", "timeout", "node", "on_timeout"} - _NOTE:
+        if unknown := set(val) - {"heartbeat", "timeout", "node", "on_timeout", "text"} - _NOTE:
             return f"wait_for: unknown field(s) {sorted(unknown)}"
         if "timeout" not in val:
             return "wait_for: missing timeout"
