@@ -5336,3 +5336,81 @@ def test_the_table_marks_the_eds_default_as_a_default(connected_bench):
     fmt = bench.snapshot()["objects"]["fmt"]
     assert fmt["0x2020:01"]["dflt"] is False
     assert any(row["dflt"] for key, row in fmt.items() if key != "0x2020:01")
+
+
+def test_a_string_object_is_compared_as_characters_even_when_they_are_digits():
+    """A hardware variant "1" is one byte, 0x31, and a case expects "1".
+    Both look like numbers, so they were compared as numbers, and 0x31 is
+    not 1: the step failed on a device that had answered correctly. Where
+    the EDS calls the object a string, the characters are compared first."""
+    from canopen_bench.bus.interface import SdoResult
+    from canopen_bench.core import _judge_read
+
+    spec = {"index": "0x1009", "sub": "0x00", "expect": "1"}
+    answer = SdoResult(ok=True, value="0x31")
+    assert _judge_read(spec, answer)[0] == "fail"            # as numbers
+    assert _judge_read(spec, answer, is_text=True)[0] == "ok"
+    # a case written against the byte keeps passing
+    assert _judge_read({**spec, "expect": "0x31"}, answer, is_text=True)[0] == "ok"
+
+    status, why = _judge_read({**spec, "expect": "2"}, answer, is_text=True)
+    assert status == "fail"
+    assert '"1"' in why and "'2'" in why, why
+
+
+# -- a boot-up answers one wait ------------------------------------------------
+#
+# A case sends a device into its bootloader and back and waits for the
+# boot-up both times. The second wait found the first boot-up still inside
+# the look-back and passed on it 10 ms after the write that was to cause
+# the next one.
+
+BOOTUP = [(0x710, bytes(1))]
+
+
+def test_a_boot_up_answers_one_wait(bench):
+    heard: dict[int, str] = {}
+    _traced(bench, "0x710", "00", ago=0.1)
+    assert bench._match_traced_frame(BOOTUP, 0.4, answered_bootups=heard) == (0, bytes(1))
+    assert bench._match_traced_frame(BOOTUP, 0.4, answered_bootups=heard) is None
+
+    _traced(bench, "0x710", "00")       # the device has started again
+    assert bench._match_traced_frame(BOOTUP, 0.4, answered_bootups=heard) == (0, bytes(1))
+
+
+def test_a_boot_up_older_than_the_one_that_answered_is_spent_too(bench):
+    """With the newest one used up the wait must not reach for the one
+    before it — that is the start before the last, and even less news."""
+    heard: dict[int, str] = {}
+    _traced(bench, "0x710", "00", ago=0.3)
+    _traced(bench, "0x710", "00", ago=0.1)
+    assert bench._match_traced_frame(BOOTUP, 0.4, answered_bootups=heard) is not None
+    assert bench._match_traced_frame(BOOTUP, 0.4, answered_bootups=heard) is None
+
+
+def test_a_heartbeat_may_be_told_twice(bench):
+    """A heartbeat says a state, and "still operational" is a fair answer
+    to a second question. Only the boot-up is an announcement."""
+    heard: dict[int, str] = {}
+    want = [(0x710, bytes([5]))]
+    _traced(bench, "0x710", "05", ago=0.1)
+    assert bench._match_traced_frame(want, 0.4, answered_bootups=heard) is not None
+    assert bench._match_traced_frame(want, 0.4, answered_bootups=heard) is not None
+
+
+def test_one_devices_boot_up_does_not_use_up_anothers(bench):
+    heard: dict[int, str] = {}
+    _traced(bench, "0x711", "00", ago=0.2)
+    _traced(bench, "0x710", "00", ago=0.1)
+    both = [(0x710, bytes(1)), (0x711, bytes(1))]
+    assert bench._match_traced_frame(both, 0.4, answered_bootups=heard)[0] == 0
+    assert bench._match_traced_frame(both, 0.4, answered_bootups=heard)[0] == 1
+    assert bench._match_traced_frame(both, 0.4, answered_bootups=heard) is None
+
+
+def test_the_next_case_starts_with_no_boot_up_answered(bench):
+    bench._sequence_started_at = 1.0
+    bench._answered_bootups()[0x710] = "12:00:00.000000"
+    assert bench._answered_bootups() == {0x710: "12:00:00.000000"}
+    bench._sequence_started_at = 2.0
+    assert bench._answered_bootups() == {}

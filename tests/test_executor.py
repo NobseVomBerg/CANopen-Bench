@@ -883,8 +883,13 @@ def test_every_error_reported_counts_not_only_the_last(tc_bench):
 def test_an_error_reset_ends_the_look_back(tc_bench):
     """Code 0x0000 is the device saying every error has been accepted or
     cleared. Nothing before it is still true, whatever the clock says —
-    which is the device's own word and beats any duration."""
-    _add_tc(tc_bench, "TC0014_emcy.yaml", EMCY_TC)
+    which is the device's own word and beats any duration.
+
+    Reported and cleared *before* the step, that is: the wait in front
+    puts both frames there. What arrives while the step is waiting is
+    another matter (test_an_emcy_that_is_cleared_at_once_was_still_said)."""
+    _add_tc(tc_bench, "TC0014_emcy.yaml",
+            EMCY_TC.replace("steps:", "steps:" + chr(10) + "  - wait: {s: 0.3}"))
 
     def then_cleared(bench):
         _emcy(bench, code=0x7100)
@@ -2860,3 +2865,116 @@ def test_an_emcy_line_names_whose_emcy_it_is_about(key, val, text):
 def test_an_emcy_line_without_a_node_reads_as_it_always_did():
     assert _step_text("expect_no_emcy", {}) == "expect no EMCY"
     assert "from" not in _step_text("expect_emcy", {"mec": "0x71"})
+
+
+# -- a boot-up answers one wait ------------------------------------------------
+
+BOOTUP_TWICE_TC = """\
+id: "0060"
+name: "restart twice, wait for the boot-up twice"
+steps:
+  - wait_for: {cob: "0x710", data: "00", timeout: 1.0}
+  - wait_for: {cob: "0x710", data: "00", timeout: 0.3}
+"""
+
+
+def _boot_up(bench: Bench) -> None:
+    bench.bus.queue_raw(0x710, bytes(1))
+
+
+def test_the_second_wait_is_not_answered_by_the_first_boot_up(tc_bench):
+    """From a run on a real bus: program control sent a node into its
+    bootloader and back, the second wait took the bootloader's boot-up,
+    94 ms old, and the case read the identity of the program it had just
+    told to leave. One boot-up, two waits: the second one times out."""
+    _add_tc(tc_bench, "TC0060_bootup_twice.yaml", BOOTUP_TWICE_TC)
+    run_selected(tc_bench, {"0060"}, during=_once(_boot_up))
+    assert tc_bench.results == {"0060": "FAIL"}
+    assert any("wait_for 0x710" in ln["msg"] and "timeout" in ln["msg"]
+               for ln in tc_bench.logs)
+
+
+def test_the_second_boot_up_answers_the_second_wait(tc_bench):
+    _add_tc(tc_bench, "TC0060_bootup_twice.yaml", BOOTUP_TWICE_TC)
+    sent: list[int] = []
+
+    def feed(bench: Bench) -> None:
+        # one boot-up per wait, when that wait has become the step running
+        at = (bench.run_prog or {}).get("step")
+        if at is not None and at not in sent:
+            sent.append(at)
+            _boot_up(bench)
+
+    run_selected(tc_bench, {"0060"}, during=feed)
+    assert tc_bench.results == {"0060": "PASS"}, \
+        " ".join(ln["msg"] for ln in tc_bench.logs)
+
+
+# -- an EMCY said while the step listened ------------------------------------
+
+RAISED_AND_CLEARED_TC = """\
+id: "0061"
+name: "the device reports an error and clears it at once"
+steps:
+  - expect_emcy: {code: "0x8140", timeout: 1.0}
+"""
+
+BUS_OFF = "40 81 10 12 00 00 00 00"
+ERROR_RESET = "00 00 00 12 00 00 00 00"
+
+
+def test_an_emcy_that_is_cleared_at_once_was_still_said(tc_bench):
+    """A node back from bus-off sends 0x8140 and its error reset 3 ms
+    apart. The step looks every 50 ms, so it nearly always looked after
+    both, found the reset in front of the report and said "none seen"
+    about a frame that had arrived while it was waiting for it."""
+    _add_tc(tc_bench, "TC0061_raised_and_cleared.yaml", RAISED_AND_CLEARED_TC)
+    seen: list[float] = []
+
+    def feed(bench: Bench) -> None:
+        # both frames in one go, once the step has been waiting a moment
+        if (bench.run_prog or {}).get("step") is None or len(seen) > 1:
+            return
+        seen.append(time.monotonic())
+        if len(seen) == 1 or seen[-1] - seen[0] < 0.1:
+            seen[1:] = []
+            return
+        _emcy_frame(bench, BUS_OFF)
+        _emcy_frame(bench, ERROR_RESET)
+
+    run_selected(tc_bench, {"0061"}, during=feed)
+    assert tc_bench.results == {"0061": "PASS"}, \
+        " ".join(ln["msg"] for ln in tc_bench.logs)
+
+
+# -- sdo_read asks the EDS whether the object is text ------------------------
+
+DIGIT_STRING_TC = """\
+id: "0063"
+name: "a string of one digit"
+steps:
+  - sdo_read: {index: "0x1008", sub: "0x00", expect: "1"}
+"""
+
+
+def test_a_string_object_holding_a_digit_reads_as_that_digit(tc_bench, monkeypatch):
+    """The EDS of the node being read calls the object a string, and the
+    device answers the one character "1". Compared as numbers that is
+    0x31 against 1."""
+    from types import SimpleNamespace
+
+    from canopen_bench.bus.interface import SdoResult
+    monkeypatch.setattr(tc_bench.bus, "sdo_read",
+                        lambda node, index, sub: SdoResult(ok=True, value="0x31"))
+    asked: list[tuple] = []
+
+    def a_string(node, idx, sub):
+        asked.append((node, idx, sub))
+        return SimpleNamespace(is_text=True)
+
+    monkeypatch.setattr(tc_bench, "_object_info", a_string)
+    _add_tc(tc_bench, "TC0063_digit_string.yaml", DIGIT_STRING_TC)
+    run_selected(tc_bench, {"0063"})
+    said = " ".join(ln["msg"] for ln in tc_bench.logs)
+    assert tc_bench.results == {"0063": "PASS"}, said
+    assert (tc_bench.sel_devices[0]["node"], "0x1008", "0x00") in asked
