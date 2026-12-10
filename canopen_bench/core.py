@@ -8399,6 +8399,13 @@ class Bench:
                         val = default
                     elif isinstance(default, float):
                         val = str(default)
+                    elif isinstance(default, (bytes, bytearray)):
+                        # DOMAIN and OCTET_STRING come from the EDS as bytes,
+                        # and a download object's "DefaultValue=" as none of
+                        # them. Shown the way a read shows them, low byte
+                        # first; int() of them raised, and with it every
+                        # state push while such a device was selected
+                        val = "0x" + bytes(default)[::-1].hex().upper() if default else "—"
                     else:
                         width = max(info.bits // 8, 1) * 2
                         val = f"0x{int(default) & ((1 << (info.bits or 8)) - 1):0{width}X}"
