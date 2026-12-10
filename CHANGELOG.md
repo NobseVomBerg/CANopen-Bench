@@ -235,6 +235,14 @@ commit behind it.
 
 ### Fixed
 
+- A boot-up answers one `wait_for`. A case that restarts a device twice
+  within the 400 ms look-back had its second wait answered by the first
+  boot-up and went on talking to the program it had just told to leave
+- `expect_emcy` counts an EMCY that arrives while the step is waiting,
+  also when the device clears it again before the step looks next (a
+  node back from bus-off reports 0x8140 and resets it 3 ms later)
+- `sdo_read` compares an object the EDS calls a string as characters
+  first: `expect: "1"` matches the one-byte answer 0x31
 - Two plugins whose headers define the same names differently are two
   device families, and the state log says so in one line instead of one
   red line per name at every start

@@ -138,6 +138,11 @@ DEFAULT_FLOW = "lss_standard.yaml"
 #: the newest frame is asked, so a stale one counts exactly when nothing
 #: has changed since — which is what "the state is still X" means — and
 #: the window never reaches past the start of the case doing the waiting.
+#:
+#: A third thing does for the one frame those two leave open, the boot-up:
+#: it is an event, so an older one keeps its say, and a case that restarts
+#: a device twice has two of them inside this window. A boot-up answers
+#: one `wait_for` and no later one (`_match_traced_frame`).
 FRAME_LOOKBACK_S = 0.4
 TRACE_CAP = 200_000  # ring buffer bound: ~120 MB of row dicts, ≈1 h at 55 frames/s
 #: Autosave (`_autosave_write`) writes the record to disk as it arrives,
@@ -482,11 +487,18 @@ def _typed_number(text: str) -> int | None:
         return None
 
 
-def _judge_read(spec: dict, res: SdoResult) -> tuple[str, str]:
+def _judge_read(spec: dict, res: SdoResult, is_text: bool = False) -> tuple[str, str]:
     """Verdict for an sdo_read step: values compare numerically (with
     optional mask) so "0x2A" matches "0x0000002A". An expectation that is
     not a number is text: the answer is decoded back into characters and
-    the two are compared as such."""
+    the two are compared as such.
+
+    ``is_text`` says the EDS calls the object a string. Then the
+    characters are compared first, whatever the expectation looks like: a
+    hardware variant "1" comes back as the one byte 0x31, and read as
+    numbers 0x31 is not 1. Only where the characters differ is the
+    expectation tried as a number, which is how a case written against
+    the byte (``expect: "0x31"``) keeps passing."""
     where = f"sdo_read {_hexstr(spec['index'])}:{_hexstr(spec['sub'])}"
     if "expect_abort" in spec:
         if res.ok:
@@ -500,6 +512,8 @@ def _judge_read(spec: dict, res: SdoResult) -> tuple[str, str]:
     if "expect" not in spec:
         return "ok", ""
     got, exp = _as_int(res.value), _as_int(spec["expect"])
+    if is_text and "mask" not in spec and _hex_to_text(res.value) == _unquoted(spec["expect"]):
+        return "ok", ""
     if got is None or exp is None:
         # One side is not a number, so this is a text comparison — and the
         # answer has to be decoded for it. Comparing the raw hex against
@@ -507,9 +521,7 @@ def _judge_read(spec: dict, res: SdoResult) -> tuple[str, str]:
         # back as 0x0000003332315F4F4D4544, and no amount of it looks like
         # "DEMO_123". The quotes are the CSV's way of saying "these are
         # characters", and are not part of the value.
-        want = str(spec["expect"]).strip()
-        if len(want) >= 2 and want[0] == want[-1] == '"':
-            want = want[1:-1]
+        want = _unquoted(spec["expect"])
         text = _hex_to_text(res.value)
         if text == want or str(res.value) == str(spec["expect"]):
             return "ok", ""
@@ -519,8 +531,19 @@ def _judge_read(spec: dict, res: SdoResult) -> tuple[str, str]:
     ok = (got & mask) == (exp & mask) if mask is not None else got == exp
     if ok:
         return "ok", ""
+    if is_text and mask is None and (text := _hex_to_text(res.value)) is not None:
+        return "fail", f'{where} = "{text}", expected {_unquoted(spec["expect"])!r}'
     detail = f" (mask {_hexstr(spec['mask'])})" if mask is not None else ""
     return "fail", f"{where} = {res.value}, expected {_hexstr(spec['expect'])}{detail}"
+
+
+def _unquoted(expect: object) -> str:
+    """An expectation as the characters it means: the quotes around it are
+    the CSV's way of saying "these are characters", not part of them."""
+    want = str(expect).strip()
+    if len(want) >= 2 and want[0] == want[-1] == '"':
+        want = want[1:-1]
+    return want
 
 
 def _with_registers(spec: dict, regs: dict) -> dict:
@@ -1326,6 +1349,11 @@ class Bench:
         #: monotonic start of the case or flow now running — the floor for
         #: how far a `wait_for` looks back (0.0 = nothing running, no floor)
         self._sequence_started_at = 0.0
+        #: the boot-up that last answered a `wait_for`, per COB-ID, as the
+        #: time the trace gave it — and the sequence it was answered in,
+        #: since the next case starts with nothing answered
+        self._bootups_answered: dict[int, str] = {}
+        self._bootups_answered_in = 0.0
         self.results: dict[str, str] = {}
         self.run_prog: dict | None = None       # {tid, step, of, text} while executing
         self.manual_prompt: dict | None = None  # {tid, text} while waiting for the operator
@@ -6903,7 +6931,8 @@ class Bench:
             # overwrite what an earlier read put there for later
             if res.ok and "into" in val:
                 regs[val["into"]] = (_as_int(res.value) or 0) & 0xFFFFFFFF
-            status, info = _judge_read(spec, res)
+            obj = self._object_info(node, index_s, sub_s)
+            status, info = _judge_read(spec, res, is_text=bool(obj and obj.is_text))
             if status == "ok" and res.ok:
                 # what came back, on the passing path too: a report that
                 # only records failures cannot answer "what did it read
@@ -6954,8 +6983,24 @@ class Bench:
             loop = asyncio.get_running_loop()
             deadline = loop.time() + timeout
 
+            # What arrives while this step waits counts whatever follows
+            # it. A device that goes bus-off reports 0x8140 when it is back
+            # and clears it 3 ms later; looked at every 50 ms, the report
+            # was nearly always behind its own reset by then, and the step
+            # said "none seen" about a frame that came while it listened.
+            # A reset unsays what was reported *before* the step — it does
+            # not make the step deaf to what it was told.
+            self._emcy_window()             # brings the record up to date
+            began = time.monotonic()
+
+            def heard() -> list[Emcy]:
+                window = self._emcy_window(through_reset=True)
+                floor = window[0].at if window else float("inf")
+                during = [e for e in self.emcy_seen if began <= e.at < floor]
+                return during + window
+
             def seen() -> bool:
-                return any(match(e) for e in self._emcy_window(through_reset=True))
+                return any(match(e) for e in heard())
 
             # An EMCY that arrived before this step is a hit too: the
             # device sends it when the event happens, and the case then
@@ -6984,8 +7029,7 @@ class Bench:
                 if not self.connected:
                     return "error", "connection lost"
                 await asyncio.sleep(0.05)
-            seen_now = ", ".join(_emcy_str(e) for e in
-                                 self._emcy_window(through_reset=True)[-3:])
+            seen_now = ", ".join(_emcy_str(e) for e in heard()[-3:])
             return "fail", (f"{_emcy_wanted(val)} — none seen within {timeout:g}s"
                             + (f"; saw {seen_now}" if seen_now
                                else "; nothing arrived at all"))
@@ -7056,7 +7100,8 @@ class Bench:
                     # the trace only after this step has already timed out
                     self._drain_frames()
                     hit = self._match_traced_frame(
-                        pairs, FRAME_LOOKBACK_S + (loop.time() - started))
+                        pairs, FRAME_LOOKBACK_S + (loop.time() - started),
+                        answered_bootups=self._answered_bootups())
                     if hit is not None:
                         idx, payload = hit
                         if into:
@@ -7443,8 +7488,18 @@ class Bench:
         hit = self._match_traced_frame(pairs, max_age)
         return None if hit is None else hit[0]
 
-    def _match_traced_frame(self, pairs: list[tuple[int, bytes]],
-                            max_age: float) -> tuple[int, bytes] | None:
+    def _answered_bootups(self) -> dict[int, str]:
+        """The boot-ups that have answered a `wait_for` of the case or flow
+        running now: COB-ID -> the trace time of the newest one that did.
+        Empty again with every new case, like the window itself."""
+        if self._bootups_answered_in != self._sequence_started_at:
+            self._bootups_answered_in = self._sequence_started_at
+            self._bootups_answered = {}
+        return self._bootups_answered
+
+    def _match_traced_frame(self, pairs: list[tuple[int, bytes]], max_age: float,
+                            answered_bootups: dict[int, str] | None = None,
+                            ) -> tuple[int, bytes] | None:
         """Which of `pairs` is satisfied by the newest frame its COB-ID
         carried inside `max_age`, with that frame's payload — or None.
 
@@ -7470,6 +7525,18 @@ class Bench:
         heartbeat, which is how addressing loses the device it just
         addressed.
 
+        **A boot-up answers one wait.** It says "I have just started", once
+        per start, and a case that sends a device from the firmware into
+        its bootloader and back waits for it twice within a second. The
+        second wait found the first boot-up still inside the window and
+        took it, 10 ms after the write that was to cause a new one — the
+        case went on to read the program it had just told to leave, which
+        answers for another 100 ms. So a boot-up that has satisfied a
+        `wait_for` is not asked again, nor is one older than it, by any
+        later `wait_for` of the same case (``answered_bootups``, which the
+        match also writes). Heartbeats are left alone: they say a state,
+        and "still operational" is a fair thing to be told twice.
+
         The window is bounded twice over: by ``max_age``, and by the start
         of the case or flow doing the waiting.
 
@@ -7486,6 +7553,7 @@ class Bench:
             max_age = min(max_age, time.monotonic() - self._sequence_started_at)
         now_tod = _tod_seconds(now_us_str()) or 0.0
         answered: set[int] = set()   # COB-IDs whose newest frame we have seen
+        spent: set[int] = set()      # COB-IDs whose boot-ups from here back have answered
         for row in reversed(self.trace):
             stamp = _tod_seconds(row["time"])
             if stamp is None:
@@ -7504,10 +7572,19 @@ class Bench:
                 continue
             if cob in answered:
                 continue         # this PDO's newest frame has had its say
+            bootup = (answered_bootups is not None and data == bytes(1)
+                      and 0x700 < cob <= 0x77F)
+            if bootup:
+                if answered_bootups.get(cob) == row["time"]:
+                    spent.add(cob)
+                if cob in spent:
+                    continue     # this boot-up has answered a wait already
             for i, (want, prefix) in enumerate(pairs):
                 if cob != want:
                     continue
                 if data.startswith(prefix):
+                    if bootup:
+                        answered_bootups[cob] = row["time"]
                     return i, data
                 if row.get("cls") == "PDO":
                     answered.add(cob)
