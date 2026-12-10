@@ -235,6 +235,10 @@ commit behind it.
 
 ### Fixed
 
+- A device whose EDS has a DOMAIN or OCTET_STRING object with a default
+  (also an empty one, `DefaultValue=`, as a program-download object
+  0x1F50 has) can be selected: its object list could not be built, the
+  page stopped updating and the log repeated "state not pushed"
 - A boot-up answers one `wait_for`. A case that restarts a device twice
   within the 400 ms look-back had its second wait answered by the first
   boot-up and went on talking to the program it had just told to leave

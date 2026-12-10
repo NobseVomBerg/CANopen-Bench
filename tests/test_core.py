@@ -5414,3 +5414,34 @@ def test_the_next_case_starts_with_no_boot_up_answered(bench):
     assert bench._answered_bootups() == {0x710: "12:00:00.000000"}
     bench._sequence_started_at = 2.0
     assert bench._answered_bootups() == {}
+
+
+_DOMAIN_EDS = "\n".join([
+    "[FileInfo]", "FileName=domain.eds", "", "[DeviceInfo]", "VendorName=Test", "",
+    "[MandatoryObjects]", "SupportedObjects=0", "",
+    "[OptionalObjects]", "SupportedObjects=2", "1=0x1F50", "2=0x2000", "",
+    "[1F50]", "ParameterName=Program data", "ObjectType=0x8", "SubNumber=2", "",
+    "[1F50sub0]", "ParameterName=Highest sub-index", "ObjectType=0x7",
+    "DataType=0x0005", "AccessType=ro", "DefaultValue=1", "",
+    "[1F50sub1]", "ParameterName=Program", "ObjectType=0x7",
+    "DataType=0x000F", "AccessType=wo", "DefaultValue=", "",
+    "[2000]", "ParameterName=A key", "ObjectType=0x7",
+    "DataType=0x000A", "AccessType=rw", "DefaultValue=0A0B0C", ""])
+
+
+def test_a_domain_object_without_a_default_does_not_break_the_object_list(connected_bench):
+    """A program-download object (0x1F50:01, DOMAIN) is written ``DefaultValue=``
+    in the EDS a bootloader ships, and arrives here as empty bytes. Building its
+    row called int() on them: every state push failed while such a device was
+    selected, and the page stood still."""
+    bench = connected_bench
+    bench.db.eds_write_file("domain.eds", _DOMAIN_EDS)
+
+    built = bench._catalog_from_eds("domain.eds")
+    assert not isinstance(built, str), built
+    objects, _groups = built
+
+    defaults = {(row[0], row[1]): row[5] for rows in objects.values() for row in rows}
+    assert defaults[("0x1F50", "01")] == "—"
+    # bytes as a read shows them: low byte first
+    assert defaults[("0x2000", "00")] == "0x0C0B0A"
