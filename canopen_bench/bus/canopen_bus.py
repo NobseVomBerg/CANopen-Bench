@@ -12,6 +12,7 @@ adapter-key mapping via the ``extra_backends`` constructor argument.
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 import time
 from collections import deque
@@ -54,6 +55,12 @@ _ADAPTER_BACKENDS: dict[str, tuple[str, str | int | None, dict]] = {
     # whatever the Linux kernel drives as a network interface (bus/socketcan.py)
     "socketcan": ("socketcan", "can0", {}),
 }
+
+_WINDOWS = sys.platform == "win32"
+#: python-can loads vxlapi64.dll from PATH once, when it first imports its
+#: Vector backend, and then says only that it could not
+VECTOR_DLL_HINT = ("needs Vector's device driver and vxlapi64.dll (XL Driver Library) in a "
+                   "folder on PATH, e.g. C:\\Windows\\System32 — restart the bench after adding it")
 
 
 def _channel_kwargs(chosen: str | int | None, default: str | int | None) -> dict:
@@ -459,7 +466,12 @@ class CanopenBus(BusInterface):
             raise ConnectionError(problem)
         network = canopen.Network()
         self._install_listeners(network)
-        network.connect(**kwargs)
+        try:
+            network.connect(**kwargs)
+        except can.CanInterfaceNotImplementedError as exc:
+            if interface == "vector" and _WINDOWS:
+                raise ConnectionError(f"{exc} — {VECTOR_DLL_HINT}") from exc
+            raise
 
         self.network = network
         self.adapter = adapter

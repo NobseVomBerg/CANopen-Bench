@@ -232,6 +232,9 @@ commit behind it.
 - Write in the Objects view sends the staged value to every selected
   device, not only the first
 - `nmt` with node 0 goes to all devices, as CiA 301 writes it
+- A Vector adapter whose DLL python-can cannot load says on connect what
+  it needs: Vector's device driver and `vxlapi64.dll` in a folder on
+  PATH, then a restart of the bench
 
 ### Fixed
 
@@ -272,3 +275,5 @@ commit behind it.
 - A bus the bench connects again by itself comes back with the devices
   ticked that were ticked before, where the same serial number answers
   on the node
+- Without pyserial, the power supply's hint names the command that
+  works for an installed bench: `pip install "canopen-bench[serial]"`

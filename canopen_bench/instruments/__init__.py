@@ -157,9 +157,9 @@ class SerialLink:
 def _pyserial_opener(port: str, baud: int, timeout: float):
     try:
         import serial
-    except ImportError as exc:  # optional dependency: pip install ".[serial]"
+    except ImportError as exc:  # optional dependency: the "serial" extra
         raise InstrumentError(
-            "pyserial is not installed — run pip install \".[serial]\"") from exc
+            "pyserial is not installed — run pip install \"canopen-bench[serial]\"") from exc
     return serial.Serial(port=port, baudrate=baud, timeout=timeout)
 
 
@@ -175,9 +175,9 @@ def _pyserial_ports() -> list[tuple[str, str]]:
     """
     try:
         from serial.tools import list_ports
-    except ImportError as exc:  # optional dependency: pip install ".[serial]"
+    except ImportError as exc:  # optional dependency: the "serial" extra
         raise InstrumentError(
-            "pyserial is not installed — run pip install \".[serial]\"") from exc
+            "pyserial is not installed — run pip install \"canopen-bench[serial]\"") from exc
     return [(p.device, f"{p.description or ''} {p.manufacturer or ''}")
             for p in list_ports.comports()]
 
