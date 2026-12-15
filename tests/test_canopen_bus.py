@@ -605,6 +605,27 @@ def test_vector_addresses_the_hardware_channel_directly(monkeypatch):
     assert _connect_kwargs(monkeypatch, "vector")["app_name"] is None
 
 
+def _refuse(message: str):
+    def connect(self, *args, **kwargs):
+        raise can.CanInterfaceNotImplementedError(message)
+    return connect
+
+
+def test_vector_without_its_dll_says_what_to_install(monkeypatch):
+    """python-can's own message names neither the file nor where it goes."""
+    monkeypatch.setattr(canopen.Network, "connect", _refuse("The Vector API has not been loaded"))
+    monkeypatch.setattr(cb, "_WINDOWS", True)
+    with pytest.raises(ConnectionError, match="vxlapi64.dll .* on PATH"):
+        CanopenBus().connect("vector", 500)
+
+
+def test_vector_off_windows_keeps_python_cans_message(monkeypatch):
+    monkeypatch.setattr(canopen.Network, "connect", _refuse("only supported on Windows"))
+    monkeypatch.setattr(cb, "_WINDOWS", False)
+    with pytest.raises(can.CanInterfaceNotImplementedError, match="only supported on Windows"):
+        CanopenBus().connect("vector", 500)
+
+
 def test_adapters_without_extra_arguments_pass_none(monkeypatch):
     kwargs = _connect_kwargs(monkeypatch, "ixxat")
     assert kwargs == {"interface": "ixxat", "bitrate": 500_000, "channel": 0}

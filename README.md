@@ -47,7 +47,8 @@ Note the underscore: the distribution is `canopen-bench`, the module is
 `canopen_bench`. `python -m canopen-bench` cannot work — a hyphen is not
 valid in a Python module name.
 
-Pick **Demo mode** on the Setup page, **Connect**, **Scan**: virtual
+Pick **Demo mode** on the Setup page, click **Disconnected** (top right)
+to connect, then **Scan**: virtual
 devices are generated from the bundled `canopen_bench/seed/DemoDevice.eds`
 (installed into
 the workspace on first run). SDO reads/writes are answered from the EDS
@@ -86,7 +87,7 @@ Copilot ([docs/mcp.md](docs/mcp.md)).
 - **Bench instruments** — a remote-controllable lab power supply is set
   from the Setup page and from a test case (`psu` step), which is what
   keeps an under-voltage case automated instead of asking an operator to
-  turn a knob. Serial port, `pip install ".[serial]"`; drivers in
+  turn a knob. Serial port: `pip install "canopen-bench[serial]"`; drivers in
   `canopen_bench/instruments/`.
 - **SWDL** — firmware download; the files come from a folder you point at
   (often the firmware project's build output, drag & drop works too), and
@@ -184,20 +185,19 @@ has been exercised, not what is warranted.
 
 | Adapter | Driver | State |
 |---|---|---|
-| IXXAT USB-to-CAN | VCI4 (Windows) | in regular use on the author's bench |
+| IXXAT USB-to-CAN | VCI4 (Windows), SocketCAN (Linux) | in regular use on the author's bench (Windows) |
 | PCAN-USB | PCANBasic | wired up, never run — no such adapter here |
-| Vector VN1600 (VN1610/VN1630) | XL driver (Windows) | run against a VN1630 |
+| Vector VN1600 (VN1610/VN1630) | Vector's device driver + `vxlapi64.dll` (Windows) | run against a VN1630 |
 | CPC-USB/ARM7 | `cob-cpcusb` over pyusb/libusb (Windows: WinUSB via Zadig) | comes with the install; tested against a simulated USB device |
-| SocketCAN (Linux): PCAN-USB, Kvaser, candleLight/CANable, CPC-USB, … | the kernel's own (`peak_usb`, `kvaser_usb`, `gs_usb`, `ems_usb`) | connects with a CPC-USB (`ems_usb`), from a container too — nothing else was on that bus, so no frame has gone either way on a device yet; CI runs it against a virtual `vcan` |
+| SocketCAN (Linux): PCAN-USB, Kvaser, IXXAT, candleLight/CANable, CPC-USB, … | the kernel's own (`peak_usb`, `kvaser_usb`, `gs_usb`, `ems_usb`; IXXAT: HMS's driver) | connects with a CPC-USB (`ems_usb`), from a container too — nothing else was on that bus, so no frame has gone either way on a device yet; CI runs it against a virtual `vcan` |
 | Demo mode | — | no hardware, EDS-driven simulation |
 | other adapters | via plugin packages | separate install |
 
 Everything above demo mode goes through python-can's own backends, so
-adapter support tracks python-can. The Vector entry exists because plain
-CAN on a VN1600 needs only Vector's freely downloadable XL driver — the
-CANoe/CANalyzer licences are for their applications, not for talking to
-the hardware — and a lot of that hardware outlives the software budget
-it was bought with. Bring-up checklists live in
+adapter support tracks python-can. **Vector** needs no CANoe/CANalyzer
+licence: Vector's device driver, and from the free XL Driver Library only
+`vxlapi64.dll`, in a folder on `PATH` (e.g. `C:\Windows\System32`);
+restart the bench after copying it. Bring-up checklists live in
 `docs/ablaeufe/A-01-verbinden.md` and `A-02-scan.md`.
 
 **SocketCAN** covers, in one card, every adapter whose Linux kernel driver
@@ -255,8 +255,8 @@ and those the host's kernel drives:
   docker run --network host -v canopen-bench:/data ghcr.io/nobsevomberg/canopen-bench
   ```
 
-  That reaches a PCAN-USB, Kvaser, candleLight/CANable or CPC-USB without
-  a driver in the image. Tried with a CPC-USB: the bench connects at
+  That reaches a PCAN-USB, Kvaser, IXXAT, candleLight/CANable or CPC-USB
+  without a driver in the image. Tried with a CPC-USB: the bench connects at
   500 kbit/s on `can0`. Nothing else was on that bus, so no frame has
   gone either way yet.
 - **CPC-USB** on a Linux host: either through SocketCAN, above, with the
@@ -266,11 +266,11 @@ and those the host's kernel drives:
   frees it until the next replug, a line `blacklist ems_usb` in
   `/etc/modprobe.d/` for good. The SocketCAN way connects from a
   container; the `--device` way has not been tried in one yet.
-- **PCAN**: PCANBasic is not in the image, but on a Linux host the
-  kernel's `peak_usb` makes the adapter `can0` — use SocketCAN.
-- **IXXAT, Vector**: their drivers are not in the image and exist only
-  for Windows. Install the bench natively there
-  (`pip install canopen-bench`).
+- **PCAN, IXXAT**: PCANBasic and VCI4 are not in the image, but on a
+  Linux host their SocketCAN drivers (`peak_usb`, HMS's for IXXAT) make
+  the adapter `can0` — use SocketCAN.
+- **Vector**: python-can reaches it on Windows only. Install the bench
+  natively there (`pip install canopen-bench`).
 - **Docker Desktop** on Windows or macOS cannot hand a USB device to a
   container; there too, install with pip.
 
