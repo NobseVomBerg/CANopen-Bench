@@ -82,7 +82,6 @@ repository contains them, and distributing that image distributes them:
 | [packaging](https://github.com/pypa/packaging) | Apache-2.0 OR BSD-2-Clause |
 | [cob-cpcusb](plugins/cob-cpcusb/) | MIT |
 | [pyusb](https://github.com/pyusb/pyusb) | BSD-3-Clause |
-| [libusb-package](https://github.com/pyocd/libusb-package) (Windows only) | Apache-2.0; the libusb DLL it carries is LGPL-2.1-or-later |
 
 **python-can is LGPL-3.0.** CANopen Bench imports it as an unmodified
 library and neither copies nor modifies its source, so the LGPL's

@@ -2,15 +2,16 @@
 """``can.BusABC`` implementation for the CPC-USB/ARM7, driven directly over
 native USB bulk transfers via pyusb — no vendor DLL, no COM-port framing.
 
-On Windows the device must be bound to WinUSB instead of the vendor driver
-before pyusb/libusb can open it. A one-time step with `Zadig
-<https://zadig.akeo.ie/>`_ (select the CPC-USB/ARM7 device, driver = WinUSB)
-does this; it's the same approach python-can's own gs_usb/candleLight
-backend relies on for Windows support.
+On Windows the device must be bound to the libusb-win32 driver instead of
+the vendor's. A one-time step with `Zadig <https://zadig.akeo.ie/>`_ (select
+the CPC-USB device, driver = libusb-win32) does this and installs the
+``libusb0.dll`` pyusb talks to. WinUSB does not work for this adapter: its
+device descriptor says it is 20 bytes long where USB says 18, and both
+libusb 1.0 (from 1.0.24) and Windows' own winusb.dll refuse the device for
+it. Seen on two adapters (device release 1.00) in 2026-12.
 """
 from __future__ import annotations
 
-import errno
 import logging
 import sys
 from typing import Any
@@ -25,10 +26,26 @@ from . import protocol as p
 logger = logging.getLogger(__name__)
 
 
-def _libusb_backend():
-    """libusb from the libusb-package wheel where it is installed (the
-    Windows dependency), else None, which leaves pyusb to its own search:
-    the system's libusb on Linux and macOS."""
+#: what libusb-win32 returns for a transfer that timed out; pyusb's libusb0
+#: backend passes it on as a plain USBError on Windows
+_LIBUSB0_TIMEOUT = -116
+
+
+def _usb_backend():
+    """The pyusb backend that reaches the adapter: libusb-win32 on Windows
+    (see the module docstring), else libusb 1.0 — from the libusb-package
+    wheel where it is installed, otherwise None, which leaves pyusb to its
+    own search for the system's."""
+    if sys.platform == "win32":
+        import usb.backend.libusb0
+
+        backend = usb.backend.libusb0.get_backend()
+        if backend is None:
+            raise CanInitializationError(
+                "libusb0.dll not found. Bind the CPC-USB to the libusb-win32 driver "
+                "with Zadig; that installs it."
+            )
+        return backend
     try:
         import libusb_package
     except ImportError:
@@ -47,7 +64,7 @@ def _find_all(**filters: Any) -> list:
         return list(
             usb.core.find(
                 find_all=True,
-                backend=_libusb_backend(),
+                backend=_usb_backend(),
                 idVendor=p.VENDOR_ID,
                 idProduct=p.PRODUCT_ID_ARM7,
                 **filters,
@@ -55,8 +72,7 @@ def _find_all(**filters: Any) -> list:
         )
     except usb.core.NoBackendError as exc:
         raise CanInitializationError(
-            "pyusb finds no libusb. On Windows: pip install libusb-package; "
-            "elsewhere install the system's libusb-1.0."
+            "pyusb finds no libusb: install the system's libusb-1.0."
         ) from exc
 
 
@@ -114,7 +130,7 @@ class CpcUsbBus(can.BusABC):
         if not devs:
             raise CanInitializationError(
                 "No CPC-USB/ARM7 found (USB vendor 0x12D6 / product 0x0444). "
-                "On Windows, bind the device to WinUSB with Zadig first."
+                "On Windows, bind the device to libusb-win32 with Zadig first."
             )
 
         wanted = None if serial is None else str(serial).strip()
@@ -128,18 +144,28 @@ class CpcUsbBus(can.BusABC):
             raise CanInitializationError(f"{name} is already open in this program.")
 
         try:
-            dev.set_configuration()
+            # an adapter another program has open is configured already, and
+            # configuring it again would be done to that program's connection
+            try:
+                dev.get_active_configuration()
+            except usb.core.USBError:
+                dev.set_configuration()
         except usb.core.USBError as exc:
             _release(dev)
-            if exc.errno in (errno.EACCES, errno.EBUSY):
-                text = f"{name} is in use: another program has it open."
-                if sys.platform != "win32":
-                    text += (
-                        " On Linux also: the kernel's ems_usb driver holds it,"
-                        " or this user may not open it."
-                    )
-                raise CanInitializationError(text) from exc
             raise CanInitializationError(f"Could not configure {name}: {exc}") from exc
+        try:
+            # claimed here rather than by pyusb at the first write: this is
+            # where an adapter in use says so
+            usb.util.claim_interface(dev, 0)
+        except usb.core.USBError as exc:
+            _release(dev)
+            text = f"{name} is in use: another program has it open."
+            if sys.platform != "win32":
+                text += (
+                    " On Linux also: the kernel's ems_usb driver holds it,"
+                    " or this user may not open it."
+                )
+            raise CanInitializationError(text) from exc
 
         try:
             self._init_device(dev, wanted, channel, bitrate, kwargs)
@@ -248,6 +274,8 @@ class CpcUsbBus(can.BusABC):
             except usb.core.USBTimeoutError:
                 return None, False
             except usb.core.USBError as exc:
+                if exc.backend_error_code == _LIBUSB0_TIMEOUT:
+                    return None, False
                 raise CanOperationError(f"CPC-USB bulk read failed: {exc}") from exc
             self._rx_queue.extend(p.decode_bulk_packet(bytes(raw)))
 

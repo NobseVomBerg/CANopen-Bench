@@ -5,13 +5,13 @@ all, and CpcUsbBus is exercised against a stand-in for pyusb's Device.
 """
 from __future__ import annotations
 
-import errno
 import struct
 
 import can
 import pytest
 import usb.core
 from cob_cpcusb import CpcUsbBus
+from cob_cpcusb import bus as busmod
 from cob_cpcusb import protocol as p
 from cob_cpcusb.bus import _OPEN
 
@@ -140,21 +140,27 @@ class FakeUsbDevice:
     """Stand-in for usb.core.Device: records writes, replays queued reads."""
 
     def __init__(self, serial: str | None = "1234567", bus: int = 1, address: int = 4,
-                 busy: bool = False):
+                 unreadable: bool = False, in_use: bool = False, configured: bool = False):
         self.writes: list[bytes] = []
         self.reads: list[bytes] = []
-        self._configured = False
+        self._configured = False        # set_configuration was called
+        self.configured = configured    # the device has a configuration
+        self.claimed = False
         self.bus = bus
         self.address = address
         self.serial = serial
         self.iSerialNumber = 3 if serial is not None else 0
-        self.busy = busy
+        self.unreadable = unreadable    # its strings cannot be read (open elsewhere, on some backends)
+        self.in_use = in_use            # another program has claimed its interface
         self.asked = False
 
+    def get_active_configuration(self):
+        if not self.configured:
+            raise usb.core.USBError("Configuration not set")
+        return object()
+
     def set_configuration(self):
-        if self.busy:
-            raise usb.core.USBError("Access denied", -3, errno.EACCES)
-        self._configured = True
+        self._configured = self.configured = True
 
     def write(self, endpoint, data, timeout=None):
         assert endpoint == p.BULK_EP_OUT
@@ -182,12 +188,19 @@ class FakeUsb:
 
         def get_string(dev, index):
             dev.asked = True
-            if dev.busy:
-                raise usb.core.USBError("Access denied", -3, errno.EACCES)
+            if dev.unreadable:
+                raise usb.core.USBError("Access denied", -3, 13)
             return dev.serial
+
+        def claim_interface(dev, interface):
+            assert interface == 0
+            if dev.in_use:
+                raise usb.core.USBError("could not claim interface 0", -5)
+            dev.claimed = True
 
         monkeypatch.setattr(usb.core, "find", find)
         monkeypatch.setattr(usb.util, "get_string", get_string)
+        monkeypatch.setattr(usb.util, "claim_interface", claim_interface)
         monkeypatch.setattr(usb.util, "dispose_resources", self.disposed.append)
 
     def add(self, **kw) -> FakeUsbDevice:
@@ -197,7 +210,10 @@ class FakeUsb:
 
 
 @pytest.fixture(autouse=True)
-def _no_open_adapters():
+def _no_open_adapters(monkeypatch):
+    # no real backend either: on Windows that is libusb0.dll, which only a
+    # machine with the driver installed has
+    monkeypatch.setattr(busmod, "_usb_backend", lambda: None)
     _OPEN.clear()
     yield
     _OPEN.clear()
@@ -314,22 +330,52 @@ def test_cpcusb_bus_names_the_serials_found_when_none_matches(fake_usb):
 
 def test_cpcusb_bus_says_when_an_adapter_cannot_be_asked(fake_usb):
     fake_usb.add(serial="1111111")
-    fake_usb.add(serial="2222222", busy=True)
+    fake_usb.add(serial="2222222", unreadable=True)
     with pytest.raises(can.exceptions.CanInitializationError, match="1 more cannot be asked"):
         CpcUsbBus(channel="cpcusb", serial="9999999")
 
 
 def test_cpcusb_bus_says_when_the_named_adapter_is_in_use(fake_usb):
-    dev = fake_usb.add(serial="1234567")
-
-    def deny():
-        raise usb.core.USBError("Access denied", -3, errno.EACCES)
-
-    dev.set_configuration = deny  # the serial can be read, only configuring fails
+    dev = fake_usb.add(serial="1234567", configured=True, in_use=True)
     with pytest.raises(can.exceptions.CanInitializationError) as info:
         CpcUsbBus(channel="cpcusb", serial="1234567")
     assert "in use" in str(info.value) and "1234567" in str(info.value)
     assert dev in fake_usb.disposed
+    assert not dev._configured  # configuring it would be done to the other program's connection
+
+
+def test_cpcusb_bus_claims_the_adapter_and_configures_only_an_unconfigured_one(fake_usb):
+    fresh, configured = fake_usb.add(serial="1111111"), fake_usb.add(serial="2222222", configured=True)
+    buses = [CpcUsbBus(serial="1111111"), CpcUsbBus(serial="2222222")]
+    try:
+        assert fresh._configured and not configured._configured
+        assert fresh.claimed and configured.claimed
+    finally:
+        for bus in buses:
+            bus.shutdown()
+
+
+def test_cpcusb_bus_recv_takes_libusb_win32s_timeout_for_one(fake_dev):
+    """pyusb's libusb0 backend reports it as a plain USBError on Windows."""
+    bus = CpcUsbBus(channel="cpcusb")
+    try:
+        def read(endpoint, length, timeout=None):
+            raise usb.core.USBError("libusb0-dll:err [_usb_reap_async] timeout error", -116)
+
+        fake_dev.read = read
+        assert bus.recv(timeout=0.05) is None
+    finally:
+        bus.shutdown()
+
+
+def test_cpcusb_bus_names_the_driver_windows_needs(monkeypatch):
+    import usb.backend.libusb0
+
+    monkeypatch.undo()  # the real _usb_backend
+    monkeypatch.setattr(busmod.sys, "platform", "win32")
+    monkeypatch.setattr(usb.backend.libusb0, "get_backend", lambda: None)
+    with pytest.raises(can.exceptions.CanInitializationError, match="libusb-win32"):
+        CpcUsbBus(channel="cpcusb")
 
 
 def test_cpcusb_bus_says_when_this_program_has_the_adapter_open(fake_usb):
@@ -345,7 +391,7 @@ def test_cpcusb_bus_says_when_this_program_has_the_adapter_open(fake_usb):
 
 def test_detect_available_configs_lists_the_free_adapters_and_releases_them(fake_usb):
     free = [fake_usb.add(serial="1111111"), fake_usb.add(serial="2222222")]
-    fake_usb.add(serial="3333333", busy=True)
+    fake_usb.add(serial="3333333", unreadable=True)
     configs = CpcUsbBus._detect_available_configs()
     assert configs == [
         {"interface": "cpcusb", "serial": "1111111"},
@@ -370,7 +416,7 @@ def test_detect_available_configs_lists_an_open_adapter_without_touching_it(fake
 
 def test_python_can_detects_the_adapters_by_serial(fake_usb):
     fake_usb.add(serial="1111111")
-    fake_usb.add(serial="2222222", busy=True)
+    fake_usb.add(serial="2222222", unreadable=True)
     assert can.detect_available_configs("cpcusb") == [{"interface": "cpcusb", "serial": "1111111"}]
 
 
