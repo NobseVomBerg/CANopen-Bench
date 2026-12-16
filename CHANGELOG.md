@@ -58,9 +58,9 @@ commit behind it.
 - CPC-USB/ARM7 support comes with the install from 1.0.171:
   `canopen-bench` depends on `cob-cpcusb`
 - With several CPC-USB attached, Detect lists them by serial number and
-  the channel field keeps the choice as `serial=<number>` (needs
+  the channel field keeps the choice as `serial=<number>`. That is
   `cob-cpcusb` 1.2.0, which also moves the adapter to the libusb-win32
-  driver on Windows)
+  driver on Windows; from 1.0.209 the install brings it
 - A remote-controllable lab power supply on a serial port, set from the
   Setup page and from a test case (`psu` step)
 
