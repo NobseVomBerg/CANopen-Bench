@@ -1,10 +1,10 @@
 # Security Policy
 
-CANopen-Bench is a bench/lab tool. It binds to `127.0.0.1` by default
-and has **no authentication** — anyone who can reach the port can
-control the connected CAN bus. Do not expose it to untrusted networks;
-if you must bind to `0.0.0.0` (e.g. in Docker), put it behind your own
-access control.
+CANopen-Bench is a bench/lab tool. It binds to the loopback addresses
+(`127.0.0.1` and `::1`) by default and has **no authentication** —
+anyone who can reach the port can control the connected CAN bus. Do
+not expose it to untrusted networks; if you must bind to `0.0.0.0`
+(e.g. in Docker), put it behind your own access control.
 
 ## Reporting a vulnerability
 

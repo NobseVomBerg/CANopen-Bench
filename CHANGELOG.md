@@ -241,6 +241,10 @@ commit behind it.
   background, and the Tests page says so until the catalog is there.
   Each file is parsed once instead of twice. With 121 cases the page
   came after 2.2 s instead of 4.7 s
+- The bench listens on both loopback addresses, 127.0.0.1 and ::1,
+  where the machine has both. `http://localhost:8000` asks ::1 first,
+  and on Windows every new connection waited 2 s there before it
+  tried 127.0.0.1
 - A Vector adapter whose DLL python-can cannot load says on connect what
   it needs: Vector's device driver and `vxlapi64.dll` in a folder on
   PATH, then a restart of the bench
