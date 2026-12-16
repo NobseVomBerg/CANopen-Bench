@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "canopen-bench"
-version = "1.0.208"
+version = "1.0.209"
 description = "CANopen Bench — web-based test bench and machine control for CANopen devices: scan, SDO access from EDS files, YAML test cases, firmware download, live CAN trace (IXXAT, PCAN, Vector, CPC-USB, SocketCAN on Linux, demo mode without hardware; vendor devices via plugins)"
 readme = "README.md"
 license = "MIT"
@@ -58,7 +58,9 @@ dependencies = [
     # the CPC-USB/ARM7 adapter, like IXXAT/PCAN/Vector through python-can:
     # driver plus adapter card, a plugin package that comes with the install.
     # The core does not import it; CI runs the core suite without it.
-    "cob-cpcusb>=1.1.2,<2",
+    # 1.2.0: opens an adapter by its serial number (the channel field's
+    # serial=<number>); an older one would take the keyword and open the first.
+    "cob-cpcusb>=1.2.0,<2",
 ]
 
 [project.optional-dependencies]
