@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import sys
 import time
 from collections import deque
 from datetime import datetime, timedelta
@@ -3682,6 +3683,82 @@ def test_real_testcases_win_regardless_of_adapter(bench, tmp_path):
     snap = bench.snapshot()
     ids = [row[0] for row in snap["tests"]["catalog"]]
     assert ids == ["0001"]
+
+
+# -- the catalog read in the background at server start --------------------------
+
+def _tc_bench(tmp_path, names=("0001",), **kw):
+    """A Bench whose TestCases folder (the workspace default) holds one case per name."""
+    folder = tmp_path / "testcases"
+    folder.mkdir(exist_ok=True)
+    for n in names:
+        (folder / f"TC{n}_x.yaml").write_text(
+            f'id: "{n}"\nname: "case {n}"\nsteps:\n  - log: "hi"\n')
+    return Bench(Db(tmp_path / "test.db"), **kw)
+
+
+def test_a_deferred_bench_has_no_catalog_until_it_is_read(tmp_path):
+    b = _tc_bench(tmp_path, defer_testcases=True)
+    tests = b.snapshot()["tests"]
+    assert b.testcases == {} and tests["loading"] is True and tests["catalog"] == []
+    interval = sys.getswitchinterval()
+    asyncio.run(b.load_testcases_deferred())
+    assert sys.getswitchinterval() == interval  # shortened only while the folder is parsed
+    tests = b.snapshot()["tests"]
+    assert list(b.testcases) == ["0001"] and tests["loading"] is False
+    assert [r[0] for r in tests["catalog"]] == ["0001"]
+
+
+def test_a_bench_without_the_parameter_has_its_catalog_at_once(tmp_path):
+    b = _tc_bench(tmp_path)
+    assert list(b.testcases) == ["0001"]
+    assert b.tc_loading is False and b.snapshot()["tests"]["loading"] is False
+
+
+def test_a_synchronous_read_during_the_background_one_wins(tmp_path, monkeypatch):
+    import threading
+    b = _tc_bench(tmp_path, defer_testcases=True)
+    real = b._read_catalog
+    started, release, calls = threading.Event(), threading.Event(), []
+
+    def slow_first():
+        calls.append(1)
+        stale = real()
+        if len(calls) == 1:  # the background read: it saw the folder as it was
+            started.set()
+            release.wait(5)
+        return stale
+    monkeypatch.setattr(b, "_read_catalog", slow_first)
+
+    async def go():
+        task = asyncio.create_task(b.load_testcases_deferred())
+        await asyncio.to_thread(started.wait, 5)
+        (tmp_path / "testcases" / "TC0002_x.yaml").write_text(
+            'id: "0002"\nname: "new"\nsteps:\n  - log: "hi"\n')
+        b._load_testcases(log=False)  # what a rescan or a run start does
+        release.set()
+        await task
+    asyncio.run(go())
+    assert sorted(b.testcases) == ["0001", "0002"]
+
+
+def test_a_run_start_during_the_background_read_reads_the_folder_itself(tmp_path):
+    b = _tc_bench(tmp_path, defer_testcases=True)
+    assert b.tc_loading
+    b.dispatch("run_start", {})
+    assert b.tc_loading is False and list(b.testcases) == ["0001"]
+
+
+def test_the_demo_catalog_waits_for_the_folder_to_be_known_empty(tmp_path):
+    b = Bench(Db(tmp_path / "test.db"), defer_testcases=True)
+    assert b.adapter == "demo"
+    tests = b.snapshot()["tests"]
+    assert tests["catalog"] == [] and tests["lastRes"] == {}
+    assert b._catalog_rows() == [] and b.test_sel == set()
+    asyncio.run(b.load_testcases_deferred())
+    tests = b.snapshot()["tests"]
+    assert tests["catalog"] != [] and tests["loading"] is False
+    assert b.test_sel == set(core_mod.data.DEFAULT_TEST_SEL)
 
 
 # -- catalog row shape: [id, name, tools, est, err, grade, variants, file,

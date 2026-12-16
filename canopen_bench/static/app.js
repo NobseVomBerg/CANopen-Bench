@@ -1810,7 +1810,11 @@ function TestsPage({ s, ui, setUi }) {
         <span></span><span>ID</span><span>Test case</span><span>Tools</span><span>Result</span><span style="text-align:right">Ø time</span><span></span>
       </div>
       <div style="flex:1;min-height:0;overflow:auto">
-        ${!t.catalog.length && html`
+        ${!t.catalog.length && t.loading && html`
+          <div style="padding:30px 24px;text-align:center;color:var(--faint);font-size:12px;line-height:1.8">
+            <div style="font-weight:600;color:var(--mid)">Reading the test cases…</div>
+          </div>`}
+        ${!t.catalog.length && !t.loading && html`
           <div style="padding:30px 24px;text-align:center;color:var(--faint);font-size:12px;line-height:1.8">
             <div style="font-weight:600;color:var(--mid)">No test cases found</div>
             <div>TestCases folder: <span style="font-family:${MONO}">${s.paths.tc}</span></div>

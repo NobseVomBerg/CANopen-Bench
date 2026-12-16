@@ -1036,7 +1036,8 @@ class SimSwdlStrategy(SwdlStrategy):
 class Bench:
     def __init__(self, db: Db, bus: BusInterface | None = None,
                  plugins: list[BenchPlugin] | None = None,
-                 workspaces_root: Path | None = None, data_fixed: bool = False):
+                 workspaces_root: Path | None = None, data_fixed: bool = False,
+                 defer_testcases: bool = False):
         self.db = db
         # the EDS folder is one of the workspace's folders (see paths_custom),
         # settled here, before anything reads it: one chosen before that
@@ -1510,17 +1511,16 @@ class Bench:
         # page was ever drawn still has a version selected
         self._fw_catalog()
         self.testcases: dict[str, tclib.TestCase] = {}
+        #: the TestCases folder has not been read yet: true until the first
+        #: catalog is taken over, which the server start leaves to the
+        #: background (load_testcases_deferred)
+        self.tc_loading: bool = True
+        #: counts catalogs taken over, so a background read can tell that a
+        #: synchronous one got in before it
+        self._tc_gen = 0
         self._seed_packaged_testcases()
-        self._load_testcases(log=False)
-        # The demo catalog comes with a few cases ticked, so that the shipped
-        # demo shows what a selection looks like rather than an empty list.
-        # A real TestCases folder must not inherit it: the demo ids are
-        # ordinary numbers and overlap with real ones, so cases nobody had
-        # chosen sat ticked at every start — one press of Start away from
-        # running against the hardware on the bench. Gated exactly like the
-        # demo catalog itself (see _catalog_rows).
-        if not self.testcases and self.adapter == "demo":
-            self.test_sel = set(data.DEFAULT_TEST_SEL)
+        if not defer_testcases:
+            self._load_testcases(log=False)
         # test suites: name -> {sel, repeat_case, repeat_run, stop_on_err}
         self.suites: dict[str, dict] = db.get("suites", {})
         self.active_suite: str = db.get("active_suite", "")
@@ -1805,10 +1805,14 @@ class Bench:
         # the cyclic transmit engine lives and dies with the tick loop —
         # cancelling the ticker (workspace switch) tears it down too
         cyclic = asyncio.create_task(self._cyclic_loop())
+        loader = (asyncio.create_task(self.load_testcases_deferred())
+                  if self.tc_loading else None)
         try:
             await self._tick_loop_body()
         finally:
             cyclic.cancel()
+            if loader is not None:
+                loader.cancel()
 
     async def _tick_loop_body(self) -> None:
         """The loop everything on screen comes from — trace, bus load,
@@ -3557,12 +3561,33 @@ class Bench:
         self._rematch_devices()
         self.log(f"CFG  EDS folder → {self.db.eds_dir}" + ("" if value else " (workspace default)"))
 
+    def _select_demo_defaults(self) -> None:
+        # The demo catalog comes with a few cases ticked, so that the shipped
+        # demo shows what a selection looks like rather than an empty list.
+        # A real TestCases folder must not inherit it: the demo ids are
+        # ordinary numbers and overlap with real ones, so cases nobody had
+        # chosen sat ticked at every start — one press of Start away from
+        # running against the hardware on the bench. Gated exactly like the
+        # demo catalog itself (see _catalog_rows).
+        if not self.testcases and self.adapter == "demo":
+            self.test_sel = set(data.DEFAULT_TEST_SEL)
+
     def _load_testcases(self, log: bool = True) -> None:
-        catalog = tclib.load_catalog(self.paths.get("tc", ""),
-                                     extensions=self._step_types,
-                                     symbols=self.symbols,
-                                     symbols_for=self._symbols_for_file)
+        self._adopt_catalog(self._read_catalog(), log)
+
+    def _read_catalog(self) -> list:
+        """Parse the TestCases folder. Touches no state: it runs in a thread."""
+        return tclib.load_catalog(self.paths.get("tc", ""),
+                                  extensions=self._step_types,
+                                  symbols=self.symbols,
+                                  symbols_for=self._symbols_for_file)
+
+    def _adopt_catalog(self, catalog: list, log: bool) -> None:
+        first, self.tc_loading = self.tc_loading, False
+        self._tc_gen += 1
         self.testcases = {tc.id: tc for tc in catalog}
+        if first:  # whichever read is the start's: the background one, or one that got in before it
+            self._select_demo_defaults()
         clashes = _duplicate_ids(catalog)
         for tid, files in clashes.items():
             kept = self.testcases.get(tid)
@@ -3582,6 +3607,38 @@ class Bench:
                 self.log(f"CFG  test case id {tid} is claimed by {len(files)} files "
                          f"({', '.join(files)}) — only one of them can be run", "emcy0")
 
+    async def load_testcases_deferred(self) -> None:
+        """Read the TestCases folder after the server is already answering.
+
+        121 files take about 4 s to parse, and the server used to answer
+        only after that. The parsing runs in a thread; the result is taken
+        over here, on the event loop, where the state lives.
+        """
+        if not self.tc_loading:
+            return
+        gen = self._tc_gen
+        # Parsing is pure Python and holds the interpreter lock; every time
+        # the event loop waits on a socket it would then queue up to 5 ms
+        # behind the parser to get it back, and the first page took seven
+        # times as long to arrive. A shorter switch interval for the
+        # duration hands the lock back to the loop almost at once.
+        interval = sys.getswitchinterval()
+        sys.setswitchinterval(min(interval, 0.0005))
+        try:
+            catalog = await asyncio.to_thread(self._read_catalog)
+        finally:
+            sys.setswitchinterval(interval)
+        if self._tc_gen != gen:
+            return  # a rescan, a run start or a folder change read it meanwhile
+        self._adopt_catalog(catalog, log=False)
+        self._changed()
+
+    def ensure_testcases(self) -> None:
+        """For callers that need the catalog now: read it here if the
+        background read has not finished."""
+        if self.tc_loading:
+            self._load_testcases(log=False)
+
     def act_tc_rescan(self, p: dict) -> None:
         self._load_testcases()
 
@@ -3597,6 +3654,7 @@ class Bench:
         only ones the catalog knows. A path arriving from the outside is
         not a path this resolves.
         """
+        self.ensure_testcases()
         tc = self.testcases.get(str(p.get("id") or ""))
         if tc is None or not tc.file:
             self.log("CFG  open — no such test case", "emcy0")
@@ -6091,6 +6149,8 @@ class Bench:
         files when the TestCases folder has any, else the demo catalog.
         Files with schema errors are listed in the snapshot but not here —
         they cannot be selected or run."""
+        if self.tc_loading:
+            return []  # unknown yet whether the folder is empty, so no demo rows either
         if self.testcases:
             return [(tc.id, tc.name, ", ".join(tc.tools) or "—", tc.est or "—")
                     for tc in sorted(self.testcases.values(), key=lambda t: t.id)
@@ -8787,6 +8847,7 @@ class Bench:
             "reportCount": self._report_count(),
             "pathsCustom": self.paths_custom,
             "tests": {
+                "loading": self.tc_loading,
                 # the last column is what act_run_start's DUT guard reads:
                 # a case addressing its device by code carries its own
                 # target, only "selected" needs one picked in the Devices
@@ -8801,7 +8862,7 @@ class Bench:
                              for tc in sorted(self.testcases.values(), key=lambda t: t.id)]
                             if self.testcases
                             else [list(t) + ["", [], "", ""] for t in data.TESTS]
-                            if demo else []),
+                            if demo and not self.tc_loading else []),
                 #: what the two catalog filters can offer, from what is
                 #: actually in the folder — an empty dropdown is better
                 #: than one listing grades no case has
@@ -8814,7 +8875,8 @@ class Bench:
                 # the demo's "previous run" lasts until a run starts here,
                 # which clears the column as a run on real test cases does
                 "lastRes": data.LAST_RESULTS
-                           if not self.testcases and demo and not (self.running or self.results)
+                           if not self.testcases and demo and not (self.running or self.results
+                                                           or self.tc_loading)
                            else {},
                 "runProg": self.run_prog,
                 "manual": self.manual_prompt,

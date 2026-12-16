@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from canopen_bench.testcases import load_catalog, parse_testcase
+import yaml
+
+from canopen_bench.testcases import _load_with_lines, load_catalog, parse_testcase
 
 VALID = """\
 id: "0001"
@@ -62,6 +64,30 @@ def test_a_step_written_over_more_than_one_line_reports_its_first():
     tc = parse_testcase(text, "TC0001_smoke.yaml")
     assert tc.error is None
     assert tc.step_lines == [4, 7]
+
+
+def test_one_parse_gives_the_same_data_as_safe_load_and_the_step_lines():
+    text = ("id: \"0001\"\n"
+            "name: \"smoke\"\n"
+            "preconditions:\n"
+            "  - nmt: start\n"
+            "steps:\n"
+            "  - log: \"hello\"\n"
+            "  - wait: 0.5\n")
+    doc, lines = _load_with_lines(text)
+    assert doc == yaml.safe_load(text)
+    assert lines == {"preconditions": [4], "steps": [6, 7]}
+
+
+def test_a_file_without_a_mapping_at_the_root_has_no_step_lines_and_does_not_raise():
+    assert _load_with_lines("- a\n- b\n") == (["a", "b"], {})
+    assert _load_with_lines("just text\n") == ("just text", {})
+    assert _load_with_lines("") == (None, {})
+
+
+def test_broken_yaml_is_still_reported_as_invalid_yaml():
+    tc = parse_testcase('id: "1"\nname: [unclosed\n', "TC1_x.yaml")
+    assert tc.error and tc.error.startswith("invalid YAML")
 
 
 def test_parse_rejects_unknown_head_key():

@@ -8,6 +8,7 @@ CPC-USB adapter's driver package, cob-cpcusb, comes with the install.
 import argparse
 import os
 import signal
+import socket
 import sys
 import time
 from pathlib import Path
@@ -24,6 +25,20 @@ from .app import create_app
 #: alive holding the supply's serial port, so the next start reported no
 #: power supply found, and the way out was the task manager.
 SHUTDOWN_S = 5
+
+def default_host() -> str:
+    """Both loopback addresses where the machine has two. A browser asks for
+    ``localhost`` on ::1 first, and on Windows a refused connect there takes
+    2 s before 127.0.0.1 gets its turn — per new connection. Where ::1 cannot
+    be bound an older Python refuses to listen on ``localhost`` at all, hence
+    the look first."""
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as probe:
+            probe.bind(("::1", 0))
+    except OSError:
+        return "127.0.0.1"
+    return "localhost"
+
 
 #: Name of the lock file inside a data folder. Dot-prefixed, so it stays out
 #: of the workspace list (Bench._workspace_names skips those).
@@ -121,7 +136,8 @@ def take_over(root: Path, pid: int, timeout_s: float = 8.0) -> bool:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="CANopen Bench web tool")
-    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--host", default=None,
+                    help="address to listen on; without it the loopback addresses, 127.0.0.1 and ::1")
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--data", default=None,
                     help="this start's data folder, for this start only and not remembered: "
@@ -165,7 +181,7 @@ def main() -> None:
         where = "--data, this start only" if data else f"remembered in {usersettings.settings_file()}"
         print(f"CANopen Bench data folder: {root.resolve()} ({where})", flush=True)
 
-    uvicorn.run(create_app(args.db, data=data), host=args.host, port=args.port,
+    uvicorn.run(create_app(args.db, data=data), host=args.host or default_host(), port=args.port,
                 timeout_graceful_shutdown=SHUTDOWN_S)
 
 

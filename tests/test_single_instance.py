@@ -4,6 +4,7 @@ import subprocess
 import sys
 import textwrap
 
+from canopen_bench import __main__ as cli
 from canopen_bench.__main__ import LOCK_NAME, claim_data_folder, take_over
 
 
@@ -71,3 +72,33 @@ def test_takeover_stops_the_holder_and_claims_the_folder(tmp_path):
 def test_taking_over_nothing_is_not_a_takeover(tmp_path):
     """0 is what an unreadable lock file reports, and it is not a pid."""
     assert take_over(tmp_path / "data", 0) is False
+
+
+class _NoIpv6:
+    AF_INET6 = SOCK_STREAM = 0
+
+    @staticmethod
+    def socket(*_):
+        raise OSError("address family not supported")
+
+
+def test_the_bench_listens_on_both_loopback_addresses(monkeypatch, tmp_path):
+    """localhost is ::1 first; a bench on 127.0.0.1 alone lets a browser on
+    Windows wait 2 s per connection before it gets there."""
+    served = {}
+    monkeypatch.setattr(cli.uvicorn, "run", lambda app, **kw: served.update(kw))
+    monkeypatch.setattr(cli, "create_app", lambda db, data=None: None)
+    db = str(tmp_path / "bench.db")     # --db: no data folder to claim
+    monkeypatch.setattr(sys, "argv", ["canopen-bench", "--db", db])
+    monkeypatch.setattr(cli, "default_host", lambda: "localhost")
+    cli.main()
+    assert served["host"] == "localhost"
+    monkeypatch.setattr(sys, "argv", ["canopen-bench", "--db", db, "--host", "0.0.0.0"])
+    cli.main()
+    assert served["host"] == "0.0.0.0"
+
+
+def test_without_ipv6_the_bench_listens_on_127_0_0_1(monkeypatch):
+    assert cli.default_host() in ("localhost", "127.0.0.1")
+    monkeypatch.setattr(cli, "socket", _NoIpv6)
+    assert cli.default_host() == "127.0.0.1"

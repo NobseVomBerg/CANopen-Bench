@@ -105,7 +105,7 @@ def create_app(db_path: str | None = None, bus: BusInterface | None = None,
 
     def _build_bench(db: Db) -> Bench:
         bench = Bench(db, bus=bus, plugins=plugins, workspaces_root=root,
-                      data_fixed=data is not None)
+                      data_fixed=data is not None, defer_testcases=True)
         bench.set_notifier(safe_broadcast)
         if root is not None:
             bench.on_workspace_switch = lambda name: asyncio.ensure_future(_switch(name))
