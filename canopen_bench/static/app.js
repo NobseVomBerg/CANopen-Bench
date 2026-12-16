@@ -1389,7 +1389,7 @@ function ObjectsPage({ s, ui, setUi }) {
     return html`
       <span onClick=${() => send('plot_toggle', { idx, sub })}
         title=${on ? 'remove from signal plot' : plotFull ? 'signal plot full (4 max) — remove one first' : 'add to signal plot'}
-        style="cursor:${!on && plotFull ? 'default' : 'pointer'};color:${on ? 'var(--acc)' : plotFull ? 'var(--bd2)' : 'var(--faint)'};${ROW_ICON}">∿</span>`;
+        style="cursor:${!on && plotFull ? 'default' : 'pointer'};color:${on ? 'var(--amb)' : plotFull ? 'var(--bd2)' : 'var(--faint)'};font-weight:${on ? 700 : 400};display:inline-block;width:13px;text-align:center;${ROW_ICON}">∿</span>`;
   };
   // Values are formatted core-side (canopen_bench/values.py) so parsing and
   // display have one home: `txt` in the chosen base, `alt` every reading of
