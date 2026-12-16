@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cob-cpcusb"
-version = "1.1.2"
-description = "CPC-USB/ARM7 CAN adapter support: a pyusb/WinUSB python-can backend (interface \"cpcusb\") plus its adapter card for canopen-bench"
+version = "1.2.0"
+description = "CPC-USB/ARM7 CAN adapter support: a pyusb python-can backend (interface \"cpcusb\") plus its adapter card for canopen-bench"
 readme = "README.md"
 # MIT, matching the canopen-bench core. This package was GPL-2.0-only while
 # one function was carried over from the mainline Linux ems_usb.c driver;
@@ -29,10 +29,10 @@ classifiers = [
 requires-python = ">=3.10"
 dependencies = [
     "python-can>=4.4",
+    # pyusb finds its library itself: on Windows libusb0.dll, which comes
+    # with the libusb-win32 driver the adapter is bound to (README), elsewhere
+    # the system's libusb-1.0
     "pyusb>=1.2",
-    # Windows has no libusb of its own, and pyusb needs one even with the
-    # device bound to WinUSB; this wheel brings the DLL
-    "libusb-package>=1.0.26; sys_platform == 'win32'",
 ]
 # No canopen-bench here: the driver half (bus.py) is plain python-can and
 # works standalone. The adapter card (plugin.py) is only ever loaded by the

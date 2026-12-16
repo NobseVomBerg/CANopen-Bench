@@ -67,9 +67,12 @@ def _channel_kwargs(chosen: str | int | None, default: str | int | None) -> dict
     """How to address the channel the operator picked, as keyword
     arguments for ``Network.connect`` — ``{}`` for "use the default".
 
-    Two forms, because the question has two honest answers. A device
-    identity, ``"<serial>:<port>"``, is what ``channels()`` offers and
-    what survives re-enumeration; anything else is a plain channel, typed
+    Three forms, because the question has three honest answers. A device
+    identity is what ``channels()`` offers and what survives
+    re-enumeration: ``"<serial>:<port>"``, or ``"serial=<serial>"`` for an
+    adapter with a single port that only its serial number tells from a
+    second one (CPC-USB) — kept as text there, because a serial number
+    need not be a number. Anything else is a plain channel, typed
     after the backend's default, because the backends disagree about what
     a channel even is — IXXAT and Vector count with integers, PCAN names
     them ("PCAN_USBBUS1"), and a string where an int belongs fails inside
@@ -78,6 +81,9 @@ def _channel_kwargs(chosen: str | int | None, default: str | int | None) -> dict
     if chosen is None or str(chosen).strip() == "":
         return {}
     text = str(chosen).strip()
+    if text.startswith("serial="):
+        rest = text[len("serial="):].strip()
+        return {"serial": rest} if rest else {}
     serial, sep, port = text.partition(":")
     if sep and serial.isdigit() and port.isdigit():
         return {"serial": int(serial), "channel": int(port)}
@@ -392,7 +398,7 @@ class CanopenBus(BusInterface):
         self.adapter = ""
         self.bitrate = 500
         self.channel: str | int | None = None  # what the last connect actually opened
-        self.serial: int | None = None         # ... and on which device, where one was named
+        self.serial: int | str | None = None   # ... and on which device, where one was named
         self._detach_lock = threading.Lock()  # one winner detaches the network
         # built-in mapping plus adapter keys contributed by bench plugins
         self._backends = {key: _backend_entry(value) for key, value
@@ -434,9 +440,11 @@ class CanopenBus(BusInterface):
                 value, open_with = f"{serial}:{hw}", {"serial": int(serial), "channel": hw}
             elif channel is not None:
                 value, open_with = str(channel), {"channel": channel}
+            elif serial:
+                value, open_with = f"serial={serial}", {"serial": str(serial)}
             else:
                 continue
-            parts = [name or f"channel {channel}",
+            parts = [name or (f"channel {channel}" if channel is not None else ""),
                      # the number printed on the housing, which is the one
                      # the cable goes into and counts from one
                      f"port {hw + 1}" if isinstance(hw, int) else "",
