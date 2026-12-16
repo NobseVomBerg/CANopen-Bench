@@ -245,7 +245,8 @@ commit behind it.
   where the machine has both. `http://localhost:8000` asks ::1 first,
   and on Windows every new connection waited 2 s there before it
   tried 127.0.0.1
-- The favorite star and the plot wave in the Objects table are larger
+- The favorite star and the plot wave in the Objects table are larger,
+  and the wave of a plotted object is amber and bold
 - A Vector adapter whose DLL python-can cannot load says on connect what
   it needs: Vector's device driver and `vxlapi64.dll` in a folder on
   PATH, then a restart of the bench
@@ -291,3 +292,7 @@ commit behind it.
   on the node
 - Without pyserial, the power supply's hint names the command that
   works for an installed bench: `pip install "canopen-bench[serial]"`
+- A page left open in Firefox while the bench restarts is back as soon
+  as the bench answers. Firefox delays a WebSocket further with every
+  one that failed, so the page asks over HTTP until the bench is there
+  and opens the WebSocket then

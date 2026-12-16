@@ -56,13 +56,28 @@ function useServerState() {
   const [st, setSt] = useState(null);
   useEffect(() => {
     let ws, alive = true;
-    const connect = () => {
+    const later = () => { if (alive) setTimeout(connect, 1000); };
+    // Ask over HTTP first, and open the WebSocket only once that answers.
+    // Firefox makes a page wait longer after every WebSocket that failed
+    // (RFC 6455 7.2.3, up to a minute), for the host and not for the tab:
+    // a page that kept trying while the bench restarted sat on
+    // "Connecting…" for seconds after the bench was back, reload or not.
+    const connect = async () => {
+      try {
+        const res = await fetch('/api/state');
+        if (!res.ok) throw new Error(res.status);
+        const state = await res.json();
+        if (!alive) return;
+        setSt(state);
+      } catch {
+        return later();
+      }
       ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
       ws.onmessage = (e) => {
         const m = JSON.parse(e.data);
         if (m.type === 'state') setSt(m.state);
       };
-      ws.onclose = () => { if (alive) setTimeout(connect, 1000); };
+      ws.onclose = later;
       ws.onerror = () => ws.close();
     };
     connect();
@@ -1374,7 +1389,7 @@ function ObjectsPage({ s, ui, setUi }) {
     return html`
       <span onClick=${() => send('plot_toggle', { idx, sub })}
         title=${on ? 'remove from signal plot' : plotFull ? 'signal plot full (4 max) — remove one first' : 'add to signal plot'}
-        style="cursor:${!on && plotFull ? 'default' : 'pointer'};color:${on ? 'var(--acc)' : plotFull ? 'var(--bd2)' : 'var(--faint)'};${ROW_ICON}">∿</span>`;
+        style="cursor:${!on && plotFull ? 'default' : 'pointer'};color:${on ? 'var(--amb)' : plotFull ? 'var(--bd2)' : 'var(--faint)'};font-weight:${on ? 700 : 400};display:inline-block;width:13px;text-align:center;${ROW_ICON}">∿</span>`;
   };
   // Values are formatted core-side (canopen_bench/values.py) so parsing and
   // display have one home: `txt` in the chosen base, `alt` every reading of
