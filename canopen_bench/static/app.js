@@ -1353,7 +1353,7 @@ function ObjectsPage({ s, ui, setUi }) {
   const raw = s.raw;
   // fixed columns must leave room for star+Read+Write (last col); NAME is
   // the only flexible one and may wrap long identifiers inside its cell
-  const cols = '62px 30px minmax(120px,1fr) 40px 34px minmax(200px,260px) 132px';
+  const cols = '62px 30px minmax(120px,1fr) 40px 34px minmax(200px,260px) 146px';
   // the row has no headline, so each field names itself on hover
   const rawTitle = { i: 'Index', s: 'SubIndex', l: 'Length (bytes)', v: 'Value' };
   const rawInp = (r, ri, field, width) => html`
@@ -1365,13 +1365,16 @@ function ObjectsPage({ s, ui, setUi }) {
   const plotSel = s.trace.plot.sel || [];
   const plotKeys = new Set(plotSel.map((r) => r.idx + ':' + r.sub));
   const plotFull = plotSel.length >= 4;
+  // the star and the plot wave of a row: big enough to hit, and a line
+  // height of their own so that they do not make the row taller
+  const ROW_ICON = 'font-size:17px;line-height:16px;';
   const plotIcon = (idx, sub) => {
     const key = idx + ':' + sub;
     const on = plotKeys.has(key);
     return html`
       <span onClick=${() => send('plot_toggle', { idx, sub })}
         title=${on ? 'remove from signal plot' : plotFull ? 'signal plot full (4 max) — remove one first' : 'add to signal plot'}
-        style="cursor:${!on && plotFull ? 'default' : 'pointer'};color:${on ? 'var(--acc)' : plotFull ? 'var(--bd2)' : 'var(--faint)'};font-size:12px">∿</span>`;
+        style="cursor:${!on && plotFull ? 'default' : 'pointer'};color:${on ? 'var(--acc)' : plotFull ? 'var(--bd2)' : 'var(--faint)'};${ROW_ICON}">∿</span>`;
   };
   // Values are formatted core-side (canopen_bench/values.py) so parsing and
   // display have one home: `txt` in the chosen base, `alt` every reading of
@@ -1552,7 +1555,7 @@ function ObjectsPage({ s, ui, setUi }) {
               <span title=${valueTitle(key, shown) + rangeHint} style="font:11.5px ${MONO};font-weight:${oor ? 600 : 400};color:${oor ? 'var(--amb)' : (cur ? 'var(--acc)' : 'var(--tx)')};${defaultStyle(key)}padding-right:10px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${shown}${sym ? html`<span style="color:var(--dim);font-family:'IBM Plex Sans';font-size:10.5px"> ${sym}</span>` : ''}</span>`}
             <span style="display:flex;gap:5px;align-items:center;padding-right:12px">
               <span onClick=${() => send('fav_toggle', { idx, sub })} title="favorite"
-                style="cursor:pointer;color:${favKeys.has(key) ? 'var(--amb, #d97706)' : 'var(--faint)'};font-size:12px">${favKeys.has(key) ? '★' : '☆'}</span>
+                style="cursor:pointer;color:${favKeys.has(key) ? 'var(--amb, #d97706)' : 'var(--faint)'};${ROW_ICON}">${favKeys.has(key) ? '★' : '☆'}</span>
               ${plotIcon(idx, sub)}
               ${acc !== 'wo' && html`<span class="hv-b" onClick=${() => send('obj_read', { idx, sub })} style="${btn.acc}font-size:10.5px;padding:2px 9px;border-radius:4px;cursor:pointer">Read</span>`}
               ${acc !== 'ro' && html`<span class="hv" onClick=${() => send('obj_write', { idx, sub })} style="${btn.ghost}font-size:10.5px;padding:2px 9px;border-radius:4px;cursor:pointer">Write</span>`}

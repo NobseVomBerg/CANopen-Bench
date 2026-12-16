@@ -245,6 +245,7 @@ commit behind it.
   where the machine has both. `http://localhost:8000` asks ::1 first,
   and on Windows every new connection waited 2 s there before it
   tried 127.0.0.1
+- The favorite star and the plot wave in the Objects table are larger
 - A Vector adapter whose DLL python-can cannot load says on connect what
   it needs: Vector's device driver and `vxlapi64.dll` in a folder on
   PATH, then a restart of the bench
