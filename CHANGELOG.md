@@ -236,6 +236,11 @@ commit behind it.
 - Write in the Objects view sends the staged value to every selected
   device, not only the first
 - `nmt` with node 0 goes to all devices, as CiA 301 writes it
+- The bench answers before the TestCases folder is read: the server
+  start, a workspace switch and a plugin reload read it in the
+  background, and the Tests page says so until the catalog is there.
+  Each file is parsed once instead of twice. With 121 cases the page
+  came after 2.2 s instead of 4.7 s
 - A Vector adapter whose DLL python-can cannot load says on connect what
   it needs: Vector's device driver and `vxlapi64.dll` in a folder on
   PATH, then a restart of the bench

@@ -27,6 +27,21 @@ def test_root_mode_defaults_to_default_workspace(tmp_path, monkeypatch):
     assert (tmp_path / "default").is_dir()
 
 
+def test_the_catalog_arrives_after_the_server_has_started(tmp_path):
+    folder = tmp_path / "default" / "testcases"
+    folder.mkdir(parents=True)
+    (folder / "TC0001_x.yaml").write_text('id: "0001"\nname: "x"\nsteps:\n  - log: "hi"\n')
+    with TestClient(create_app(data=tmp_path)) as client:
+        deadline = time.monotonic() + 5.0
+        tests = client.get("/api/state").json()["tests"]
+        while tests["loading"] and time.monotonic() < deadline:
+            time.sleep(0.05)
+            tests = client.get("/api/state").json()["tests"]
+
+    assert tests["loading"] is False
+    assert [row[0] for row in tests["catalog"]] == ["0001"]
+
+
 def test_workspace_create_swaps_bench_and_persists_active_workspace(tmp_path, monkeypatch):
     app = create_app(data=tmp_path)
     with TestClient(app) as client:

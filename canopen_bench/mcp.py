@@ -362,6 +362,7 @@ def psu(b, a):
 
 
 def tests_list(b, a):
+    b.ensure_testcases()
     text = str(a.get("contains") or "").lower()
     rows = [{"id": tc.id, "name": tc.name, "grade": tc.grade, "tools": tc.tools,
              "variants": tc.variants, "dut": tc.dut, **({"error": tc.error} if tc.error else {})}
@@ -386,6 +387,7 @@ def testcase_check(b, a):
 async def tests_run(b, a):
     if b.running:
         raise ValueError("a run is already going — tests_status, or tests_stop")
+    b.ensure_testcases()
     ids = [str(i) for i in a["ids"]]
     unknown = [i for i in ids if i not in b.testcases]
     broken = [i for i in ids if i in b.testcases and b.testcases[i].error]

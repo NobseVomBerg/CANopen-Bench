@@ -140,6 +140,17 @@ steps:
 """
 
 
+def test_tests_list_reads_a_catalog_that_is_still_loading(tmp_path):
+    folder = tmp_path / "testcases"
+    folder.mkdir()
+    (folder / "TC0001_pass.yaml").write_text(PASS_TC)
+    b = Bench(Db(tmp_path / "t.db"), plugins=[], defer_testcases=True)
+    assert b.tc_loading
+    got, failed = call(b, "tests_list")
+    assert not failed and [c["id"] for c in got["cases"]] == ["0001"]
+    assert b.tc_loading is False
+
+
 def test_tests_status_waits_through_a_wait_prompt_it_has_already_reported(bench):
     Path(bench.paths["tc"], "TC0002_wait.yaml").write_text(WAIT_TC)
     bench.dispatch("tc_rescan", {})

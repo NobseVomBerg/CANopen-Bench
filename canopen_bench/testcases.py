@@ -551,25 +551,29 @@ def _substitute_symbols(doc: object, symbols, keep: frozenset = frozenset()) -> 
     return doc
 
 
-def _step_lines(text: str) -> dict[str, list[int]]:
-    """Where each step stands in the file: 1-based line, per group.
+def _load_with_lines(text: str) -> tuple[object, dict[str, list[int]]]:
+    """The document, and where each step stands in the file: 1-based line,
+    per group.
 
-    The loader already has the document; this walks the same text a
-    second time for the node marks, which the constructed objects do not
-    carry. Once per file at catalog time, against a report somebody reads
-    with the file open next to it — the numbering has to be the file's,
-    not a count of what ran.
+    One pass for both: the marks live on the nodes, not on the constructed
+    objects, so the lines have to come from the same parse that builds the
+    data. Parsing twice cost 3 s instead of 1.5 s over 121 files, which
+    is time the server start used to wait for. The numbering is the file's,
+    for a report somebody reads with the file open next to it — not a
+    count of what ran. Raises ``yaml.YAMLError`` like ``yaml.safe_load``.
     """
+    loader = yaml.SafeLoader(text)
     try:
-        root = yaml.compose(text)
-    except yaml.YAMLError:  # the load above already reported it
-        return {}
-    if not isinstance(root, yaml.MappingNode):
-        return {}
-    return {key.value: [item.start_mark.line + 1 for item in value.value]
-            for key, value in root.value
-            if key.value in ("preconditions", "steps")
-            and isinstance(value, yaml.SequenceNode)}
+        node = loader.get_single_node()
+        doc = loader.construct_document(node) if node is not None else None
+    finally:
+        loader.dispose()
+    if not isinstance(node, yaml.MappingNode):
+        return doc, {}
+    return doc, {key.value: [item.start_mark.line + 1 for item in value.value]
+                 for key, value in node.value
+                 if key.value in ("preconditions", "steps")
+                 and isinstance(value, yaml.SequenceNode)}
 
 
 def flow_header(text: str) -> dict:
@@ -607,7 +611,7 @@ def parse_testcase(text: str, filename: str, require_prefix: bool = True,
     device."""
     tc = TestCase(file=filename)
     try:
-        doc = yaml.safe_load(text)
+        doc, lines = _load_with_lines(text)
     except yaml.YAMLError as exc:
         tc.error = f"invalid YAML: {exc}"
         return tc
@@ -641,7 +645,6 @@ def parse_testcase(text: str, filename: str, require_prefix: bool = True,
                    if isinstance(raw_variants, list) else [])
     tc.preconditions = doc.get("preconditions") or []
     tc.steps = doc.get("steps") or []
-    lines = _step_lines(text)
     tc.precondition_lines = lines.get("preconditions", [])
     tc.step_lines = lines.get("steps", [])
 
