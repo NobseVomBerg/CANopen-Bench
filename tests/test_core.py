@@ -5024,6 +5024,15 @@ def test_the_channel_is_addressed_the_way_the_backend_understands(tmp_path):
     assert _channel_kwargs("nonsense", 0) == {}   # not a number where one is needed
 
 
+def test_a_serial_number_addresses_an_adapter_as_text(tmp_path):
+    from canopen_bench.bus.canopen_bus import _channel_kwargs
+
+    # text, because a serial number need not be a number (and may start with 0)
+    assert _channel_kwargs("serial=0123456", None) == {"serial": "0123456"}
+    assert _channel_kwargs("serial= 77 ", None) == {"serial": "77"}
+    assert _channel_kwargs("serial=", None) == {}
+
+
 def test_what_the_driver_reports_is_offered_as_it_is_labelled(tmp_path):
     """The number is a global index across everything the driver knows —
     virtual channels included — while the cable goes into a port counted
@@ -5051,6 +5060,26 @@ def test_what_the_driver_reports_is_offered_as_it_is_labelled(tmp_path):
     assert "VN1630A Channel 2" in found[0]["label"] and "port 2" in found[0]["label"]
     assert "SN 569359" in found[0]["label"]
     assert found[1]["value"] == "100:0" and "Virtual" in found[1]["label"]
+
+
+def test_an_adapter_known_only_by_its_serial_is_offered_by_it(tmp_path):
+    """A CPC-USB has one port and no channel number: the serial number is
+    all that tells two of them apart."""
+    bus = CanopenBus()
+    bus._backends["cpc"] = ("cpcusb", None, {})
+    rows = [{"interface": "cpcusb", "serial": "0123456"}]
+    import canopen_bench.bus.canopen_bus as cbmod
+    real = cbmod.can.detect_available_configs
+    cbmod.can.detect_available_configs = lambda iface: rows
+    try:
+        found = bus.channels("cpc")
+    finally:
+        cbmod.can.detect_available_configs = real
+
+    assert len(found) == 1
+    assert found[0]["value"] == "serial=0123456"
+    assert found[0]["open"] == {"serial": "0123456"}
+    assert found[0]["label"] == "SN 0123456"
 
 
 def test_a_driver_that_cannot_enumerate_costs_nothing(tmp_path):
@@ -5093,6 +5122,25 @@ def test_a_device_identity_outlives_the_drivers_numbering(tmp_path):
     assert opened == [{"serial": 569359, "channel": 1}]
     # and the log says which device it landed on, in the terms on the housing
     assert any("port 2" in ln["msg"] and "SN 569359" in ln["msg"] for ln in bench.logs)
+
+
+def test_an_adapter_chosen_by_serial_is_opened_and_logged_by_it(tmp_path):
+    opened: list[dict] = []
+
+    class RecordingBus(CanopenBus):
+        def connect(self, adapter: str, bitrate: int, channel=None) -> None:
+            from canopen_bench.bus.canopen_bus import _channel_kwargs
+            opened.append(_channel_kwargs(channel, None))
+            self.adapter, self.bitrate = adapter, bitrate
+            self.channel, self.serial = None, "0123456"
+
+    bench = Bench(Db(tmp_path / "test.db"), bus=RecordingBus())
+    bench.dispatch("set_adapter", {"adapter": "vector"})
+    bench.dispatch("set_channel", {"channel": "serial=0123456"})
+    bench.dispatch("connect_toggle", {})
+
+    assert opened == [{"serial": "0123456"}]
+    assert any("SN 0123456" in ln["msg"] for ln in bench.logs)
 
 
 # -- an EDS is not always UTF-8 ---------------------------------------------

@@ -10,7 +10,9 @@ backend relies on for Windows support.
 """
 from __future__ import annotations
 
+import errno
 import logging
+import sys
 from typing import Any
 
 import can
@@ -34,6 +36,52 @@ def _libusb_backend():
     return libusb_package.get_libusb1_backend()
 
 
+# Adapters this process has open, (USB bus, address) -> serial number. Under
+# WinUSB a device can be opened only once, even within one process, so an
+# adapter that is open cannot be asked for its number again.
+_OPEN: dict[tuple[int, int], str | None] = {}
+
+
+def _find_all(**filters: Any) -> list:
+    try:
+        return list(
+            usb.core.find(
+                find_all=True,
+                backend=_libusb_backend(),
+                idVendor=p.VENDOR_ID,
+                idProduct=p.PRODUCT_ID_ARM7,
+                **filters,
+            )
+        )
+    except usb.core.NoBackendError as exc:
+        raise CanInitializationError(
+            "pyusb finds no libusb. On Windows: pip install libusb-package; "
+            "elsewhere install the system's libusb-1.0."
+        ) from exc
+
+
+def _serial_of(dev) -> tuple[str | None, bool]:
+    """``(serial, asked)``: ``asked`` is False when the adapter could not be
+    asked (typically open in another program), True when the answer stands,
+    including "has no serial number". Releases nothing itself."""
+    key = (dev.bus, dev.address)
+    if key in _OPEN:
+        return _OPEN[key], True
+    if not dev.iSerialNumber:
+        return None, True
+    try:
+        return usb.util.get_string(dev, dev.iSerialNumber).strip(), True
+    except (usb.core.USBError, NotImplementedError, ValueError):
+        return None, False
+
+
+def _release(dev) -> None:
+    # get_string opens the device and pyusb keeps it open; an adapter we only
+    # asked must be free for other programs again. Ours stay open.
+    if (dev.bus, dev.address) not in _OPEN:
+        usb.util.dispose_resources(dev)
+
+
 class CpcUsbBus(can.BusABC):
     """One instance per attached CPC-USB/ARM7 adapter.
 
@@ -41,6 +89,8 @@ class CpcUsbBus(can.BusABC):
         product, identified purely by USB vendor/product ID); accepted for
         interface-uniformity with other python-can backends.
     :param bitrate: CAN bus bitrate in bit/s.
+    :param serial: the adapter's USB serial number; without it the first
+        adapter found is opened, as before.
     :param bus: restrict device lookup to this USB bus number.
     :param address: restrict device lookup to this USB device address.
     """
@@ -49,40 +99,87 @@ class CpcUsbBus(can.BusABC):
         self,
         channel: Any = None,
         bitrate: int = 500_000,
+        serial: str | int | None = None,
         bus: int | None = None,
         address: int | None = None,
         **kwargs: Any,
     ) -> None:
-        find_kwargs: dict[str, Any] = {
-            "idVendor": p.VENDOR_ID,
-            "idProduct": p.PRODUCT_ID_ARM7,
-        }
+        filters: dict[str, Any] = {}
         if bus is not None:
-            find_kwargs["bus"] = bus
+            filters["bus"] = bus
         if address is not None:
-            find_kwargs["address"] = address
+            filters["address"] = address
 
-        try:
-            dev = usb.core.find(backend=_libusb_backend(), **find_kwargs)
-        except usb.core.NoBackendError as exc:
-            raise CanInitializationError(
-                "pyusb finds no libusb. On Windows: pip install libusb-package; "
-                "elsewhere install the system's libusb-1.0."
-            ) from exc
-        if dev is None:
+        devs = _find_all(**filters)
+        if not devs:
             raise CanInitializationError(
                 "No CPC-USB/ARM7 found (USB vendor 0x12D6 / product 0x0444). "
                 "On Windows, bind the device to WinUSB with Zadig first."
             )
 
+        wanted = None if serial is None else str(serial).strip()
+        name = "CPC-USB/ARM7"
+        if wanted is None:
+            dev = devs[0]
+        else:
+            dev = self._pick(devs, wanted)
+            name += f" (serial number {wanted})"
+        if (dev.bus, dev.address) in _OPEN:
+            raise CanInitializationError(f"{name} is already open in this program.")
+
         try:
             dev.set_configuration()
         except usb.core.USBError as exc:
-            raise CanInitializationError(
-                f"Could not configure CPC-USB/ARM7: {exc}"
-            ) from exc
+            _release(dev)
+            if exc.errno in (errno.EACCES, errno.EBUSY):
+                text = f"{name} is in use: another program has it open."
+                if sys.platform != "win32":
+                    text += (
+                        " On Linux also: the kernel's ems_usb driver holds it,"
+                        " or this user may not open it."
+                    )
+                raise CanInitializationError(text) from exc
+            raise CanInitializationError(f"Could not configure {name}: {exc}") from exc
 
+        try:
+            self._init_device(dev, wanted, channel, bitrate, kwargs)
+        except BaseException:
+            _release(dev)
+            raise
+        _OPEN[(dev.bus, dev.address)] = self.serial
+
+    @staticmethod
+    def _pick(devs: list, wanted: str):
+        """The first adapter whose serial number is ``wanted``; the others are
+        released again."""
+        chosen = None
+        seen: list[tuple[str | None, bool]] = []
+        try:
+            for d in devs:
+                sn, asked = _serial_of(d)
+                seen.append((sn, asked))
+                if asked and sn == wanted:
+                    chosen = d
+                    break
+        finally:
+            for d in devs:
+                if d is not chosen:
+                    _release(d)
+        if chosen is not None:
+            return chosen
+        found = sorted(f"'{sn}'" for sn, asked in seen if asked and sn is not None)
+        text = f"No CPC-USB/ARM7 with serial number '{wanted}'. Found: {', '.join(found) or 'none'}."
+        unasked = sum(1 for _, asked in seen if not asked)
+        if unasked:
+            text += f" {unasked} more cannot be asked: open in another program."
+        nameless = sum(1 for sn, asked in seen if asked and sn is None)
+        if nameless:
+            text += f" {nameless} without a serial number."
+        raise CanInitializationError(text)
+
+    def _init_device(self, dev, wanted: str | None, channel: Any, bitrate: int, kwargs: dict) -> None:
         self._dev = dev
+        self.serial: str | None = wanted if wanted is not None else _serial_of(dev)[0]
         self.channel_info = str(channel) if channel is not None else "CPC-USB/ARM7"
         self._can_protocol = can.CanProtocol.CAN_20
         self._rx_queue: list[p.RxMessage] = []
@@ -104,6 +201,23 @@ class CpcUsbBus(can.BusABC):
         self._write_mode(p.SJA1000_MOD_NORMAL, btr0=btr0, btr1=btr1)
 
         super().__init__(channel=channel, **kwargs)
+
+    @staticmethod
+    def _detect_available_configs() -> list[dict]:
+        """python-can's ``can.detect_available_configs("cpcusb")``. Adapters
+        without a readable serial number (none, or open in another program)
+        are left out - without one there is nothing to name them by."""
+        try:
+            devs = _find_all()
+        except CanInitializationError:
+            return []
+        configs = []
+        for dev in devs:
+            sn, _ = _serial_of(dev)
+            if sn:
+                configs.append({"interface": "cpcusb", "serial": sn})
+            _release(dev)
+        return configs
 
     # -- low level ------------------------------------------------------------
     def _bulk_write(self, buf: bytes) -> None:
@@ -163,5 +277,6 @@ class CpcUsbBus(can.BusABC):
             self._write_mode(p.SJA1000_MOD_RESET)
         except CanOperationError:
             pass
+        _OPEN.pop((self._dev.bus, self._dev.address), None)
         usb.util.dispose_resources(self._dev)
         super().shutdown()
