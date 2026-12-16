@@ -56,13 +56,28 @@ function useServerState() {
   const [st, setSt] = useState(null);
   useEffect(() => {
     let ws, alive = true;
-    const connect = () => {
+    const later = () => { if (alive) setTimeout(connect, 1000); };
+    // Ask over HTTP first, and open the WebSocket only once that answers.
+    // Firefox makes a page wait longer after every WebSocket that failed
+    // (RFC 6455 7.2.3, up to a minute), for the host and not for the tab:
+    // a page that kept trying while the bench restarted sat on
+    // "Connecting…" for seconds after the bench was back, reload or not.
+    const connect = async () => {
+      try {
+        const res = await fetch('/api/state');
+        if (!res.ok) throw new Error(res.status);
+        const state = await res.json();
+        if (!alive) return;
+        setSt(state);
+      } catch {
+        return later();
+      }
       ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
       ws.onmessage = (e) => {
         const m = JSON.parse(e.data);
         if (m.type === 'state') setSt(m.state);
       };
-      ws.onclose = () => { if (alive) setTimeout(connect, 1000); };
+      ws.onclose = later;
       ws.onerror = () => ws.close();
     };
     connect();

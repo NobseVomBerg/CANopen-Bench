@@ -633,3 +633,17 @@ console.log(JSON.stringify([
         "EDS: y.eds",
     ], "a label has no decimal, an unconfigured row no object, and '?' is no serial number"
     assert bare == "C", "a device with nothing more to say gets its name and nothing else"
+
+
+def test_the_page_asks_over_http_before_it_opens_the_websocket():
+    """Firefox makes a page wait after every WebSocket that failed, longer
+    each time and for the host rather than the tab. A page that kept
+    trying while the bench restarted sat on "Connecting…" for seconds
+    after the bench was back (5 s measured after half a minute down), and
+    a reload did not help. A fetch that fails costs nothing of the kind,
+    so the retry asks with one and opens the WebSocket once it answers."""
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    hook = app.split("function useServerState()")[1].split("\nfunction ")[0]
+    assert hook.index("fetch('/api/state')") < hook.index("new WebSocket(")
+    assert "setSt(state)" in hook, "the answer is not shown before the WebSocket is there"
+    assert "return later();" in hook.split("new WebSocket(")[0], "a bench that is down gets a WebSocket anyway"

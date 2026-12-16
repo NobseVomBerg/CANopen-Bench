@@ -291,3 +291,7 @@ commit behind it.
   on the node
 - Without pyserial, the power supply's hint names the command that
   works for an installed bench: `pip install "canopen-bench[serial]"`
+- A page left open in Firefox while the bench restarts is back as soon
+  as the bench answers. Firefox delays a WebSocket further with every
+  one that failed, so the page asks over HTTP until the bench is there
+  and opens the WebSocket then
