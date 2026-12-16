@@ -188,7 +188,7 @@ has been exercised, not what is warranted.
 | IXXAT USB-to-CAN | VCI4 (Windows), SocketCAN (Linux) | in regular use on the author's bench (Windows) |
 | PCAN-USB | PCANBasic | wired up, never run — no such adapter here |
 | Vector VN1600 (VN1610/VN1630) | Vector's device driver + `vxlapi64.dll` (Windows) | run against a VN1630 |
-| CPC-USB/ARM7 | `cob-cpcusb` over pyusb/libusb (Windows: WinUSB via Zadig) | comes with the install; tested against a simulated USB device |
+| CPC-USB/ARM7 | `cob-cpcusb` over pyusb (Windows: libusb-win32 via Zadig) | comes with the install; run on Windows with two adapters, each picked by its serial number |
 | SocketCAN (Linux): PCAN-USB, Kvaser, IXXAT, candleLight/CANable, CPC-USB, … | the kernel's own (`peak_usb`, `kvaser_usb`, `gs_usb`, `ems_usb`; IXXAT: HMS's driver) | connects with a CPC-USB (`ems_usb`), from a container too — nothing else was on that bus, so no frame has gone either way on a device yet; CI runs it against a virtual `vcan` |
 | Demo mode | — | no hardware, EDS-driven simulation |
 | other adapters | via plugin packages | separate install |

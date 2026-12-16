@@ -51,11 +51,35 @@ bus = can.Bus(interface="cpcusb", bitrate=250_000)
 The adapter card shows up in canopen-bench (1.x) once both are installed;
 pip does not bring the bench along.
 
-pyusb needs libusb. On Windows it comes with the install
-(`libusb-package`), and the device must be bound to WinUSB once — a
-[Zadig](https://zadig.akeo.ie/) step (select the CPC-USB/ARM7 device,
-driver = WinUSB). On Linux and macOS it is the system's libusb-1.0
-(`apt install libusb-1.0-0`, `brew install libusb`).
+On Windows the adapter must be bound to the **libusb-win32** driver once —
+a [Zadig](https://zadig.akeo.ie/) step (select the CPC-USB device, driver
+= libusb-win32), which also installs the `libusb0.dll` pyusb talks to.
+Not WinUSB: neither libusb 1.0 nor Windows' own WinUSB library opens this
+adapter (see `PROTOCOL.md`, "USB identity and endpoints"). On Linux and
+macOS pyusb needs the system's libusb-1.0 (`apt install libusb-1.0-0`,
+`brew install libusb`).
+
+## More than one adapter
+
+Each adapter has a serial number, and `serial` opens that one; without
+it the first adapter found is opened.
+
+```python
+can.detect_available_configs("cpcusb")   # [{'interface': 'cpcusb', 'serial': '8060069'}, …]
+bus = can.Bus(interface="cpcusb", serial="8060069", bitrate=500_000)
+```
+
+`serial` is text or a number and is compared as text. The number is the
+adapter's, so it stays the same in another USB socket and after a
+restart. Two programs can hold one adapter each. An adapter another
+program has open is refused with "is in use", and a serial number that
+is not attached with the ones that are. In canopen-bench (from 1.0.208),
+Detect on the Setup page lists the adapters and the channel field keeps
+the choice as `serial=<number>`.
+
+Run on Windows with two adapters (2026-12): a bench scan through one
+while a second program holds the other, and two programs with one
+adapter each, opened in both orders.
 
 ## What's in here
 

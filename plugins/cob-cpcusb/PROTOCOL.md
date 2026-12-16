@@ -25,10 +25,20 @@ controller's, not the bridge's.
 | Bulk IN (device → host) | endpoint `0x82` |
 | Interrupt IN | endpoint `0x81` (unused here) |
 | Bulk IN read size | 64 bytes |
+| Serial number | string descriptor `iSerialNumber`, seven digits (`8060069`) |
+| Device descriptor `bLength` | **20**, where USB says 18 |
 
-On Windows the device must be bound to WinUSB (e.g. with Zadig) before
-libusb/pyusb can claim it — the vendor driver holds the interface
-otherwise. Same prerequisite python-can's gs_usb backend has.
+The last row decides the driver on Windows. libusb 1.0 skips a device
+whose descriptor does not say 18 (since 1.0.24, "invalid descriptor"),
+and Windows' own `winusb.dll` does not open it either
+(`WinUsb_Initialize`, error 122). The libusb-win32 driver takes it, so
+that is what the device is bound to (e.g. with Zadig), and pyusb reaches
+it through `libusb0.dll`. Read off two adapters, device release 1.00, in
+2026-12. Linux does not mind: the kernel's `ems_usb` drives the adapter.
+
+The serial number is what tells two adapters apart. libusb-win32 lets a
+second program read it while the first has the adapter open; only
+claiming the interface is exclusive.
 
 ## Transfer framing
 
