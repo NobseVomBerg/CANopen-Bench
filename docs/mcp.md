@@ -41,7 +41,7 @@ Another port or host: the URL is the bench's address plus `/mcp`.
 | `bench_status` | Connection, devices (node, name, serial, firmware, NMT state, device commands), supply, test run, firmware download |
 | `bench_log` | The bench's log, optionally filtered |
 | `scan` | Scan the bus and wait for the result |
-| `sdo_read` / `sdo_write` | One object of one device; index, sub-index and value as numbers or symbol names; a write is sized from the EDS |
+| `sdo_read` / `sdo_write` | One object of one device; index, sub-index and value as numbers or symbol names; a write is sized from the EDS. `sdo_write` with `text` in place of `value` writes the characters of a string object, as many bytes as the text has; `size` fills it up with zero bytes |
 | `nmt` | NMT command to one device or all |
 | `can_send` | One raw frame |
 | `device_command` | Switch a per-EDS device command (a vendor's service mode, say) |

@@ -56,10 +56,14 @@ def _sdo_payload(var: ODVariable | None, value: str, width: int) -> bytes:
     a number (`eds_od.RAW_TYPES`) — or a value that isn't hex — fall back
     to ASCII, both padded to the expedited frame's fixed 4-byte data
     field."""
+    num = _parse_int(value)
     if var is None or var.data_type not in RAW_TYPES:
-        num = _parse_int(value)
         if num is not None:
             return (num & ((1 << (width * 8)) - 1)).to_bytes(width, "little").ljust(4, b"\x00")
+    elif num is not None and value[:2].lower() == "0x":
+        # a string written as the bench writes one: the bytes back to
+        # front in a hex literal, so the first four are the lowest
+        return (num & 0xFFFFFFFF).to_bytes(4, "little")
     return value.encode("ascii", errors="replace")[:4].ljust(4, b"\x00")
 
 

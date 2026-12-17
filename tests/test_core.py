@@ -5570,3 +5570,74 @@ def test_a_domain_object_without_a_default_does_not_break_the_object_list(connec
     assert defaults[("0x1F50", "01")] == "—"
     # bytes as a read shows them: low byte first
     assert defaults[("0x2000", "00")] == "0x0C0B0A"
+
+
+# -- text into a string object ------------------------------------------------
+
+def test_a_text_goes_out_as_its_own_bytes_and_as_many_as_it_has():
+    """The bus sends the bytes of a number lowest first, as many as the
+    literal has digits. So "Hello" is written back to front, and five
+    bytes long: a string may be written shorter than its object."""
+    from canopen_bench.bus.canopen_bus import _hex_to_bytes
+    from canopen_bench.core import _hex_to_text, _text_to_hex
+
+    assert _text_to_hex("Hello") == "0x6F6C6C6548"
+    assert _hex_to_bytes(_text_to_hex("Hello")) == b"Hello"
+    assert _hex_to_text(_text_to_hex("Line 1, 20 chars  ok")) == "Line 1, 20 chars  ok"
+    # a space at the end is a character like any other and stays
+    assert _hex_to_bytes(_text_to_hex("a ")) == b"a "
+
+
+def test_a_size_fills_a_text_up_and_never_cuts_it():
+    """For the device that wants the whole object every time. A text that
+    is longer goes out as it is: the abort of the device says more than
+    characters dropped on the way, and a case has to be able to ask for
+    that abort."""
+    from canopen_bench.bus.canopen_bus import _hex_to_bytes
+    from canopen_bench.core import _text_to_hex
+
+    assert _hex_to_bytes(_text_to_hex("Hi", 5)) == b"Hi\x00\x00\x00"
+    assert _hex_to_bytes(_text_to_hex("123456", 4)) == b"123456"
+    # a transfer carries at least one byte, so the empty text is one zero
+    assert _text_to_hex("") == "0x00"
+    assert _hex_to_bytes(_text_to_hex("", 3)) == b"\x00\x00\x00"
+
+
+def test_a_text_is_ascii_or_it_is_refused():
+    """One character, one byte. An umlaut is two bytes in one encoding and
+    one in another, and the bench does not pick one for the device."""
+    from canopen_bench.core import _text_to_hex
+
+    with pytest.raises(ValueError, match="not an ASCII character"):
+        _text_to_hex("Grün")
+
+
+def test_a_write_step_with_a_text_puts_its_bytes_on_the_wire():
+    from canopen_bench.core import _step_text, _write_value
+
+    step = {"index": "0x2400", "sub": 2, "text": "Hello"}
+    assert _write_value(step, {}, {}) == "0x6F6C6C6548"
+    assert _step_text("sdo_write", step) == 'write 0x2400:0x02 = "Hello"'
+    filled = {**step, "size": 8}
+    assert _write_value(filled, {}, {}) == "0x0000006F6C6C6548"
+    assert _step_text("sdo_write", filled) == 'write 0x2400:0x02 = "Hello" (8 bytes)'
+    # a text that looks like a register or a symbol is still the text
+    assert _write_value({"index": 1, "sub": 0, "text": "R0"}, {"R0": 7}, {}) == "0x3052"
+
+
+def test_an_empty_string_object_reads_as_the_empty_text():
+    """A string of nothing comes back as zero bytes. Only where the EDS
+    calls the object a string is that the empty text: asked of any object,
+    every zero would be one."""
+    from canopen_bench.bus.interface import SdoResult
+    from canopen_bench.core import _hex_to_text, _judge_read, _string_text
+
+    assert _string_text("0x00") == "" and _string_text("0x" + "00" * 20) == ""
+    assert _string_text("0x6F6C6C6548") == "Hello"
+    assert _hex_to_text("0x00") is None
+
+    spec = {"index": "0x2400", "sub": "0x02", "expect": ""}
+    assert _judge_read(spec, SdoResult(ok=True, value="0x00"), is_text=True) == ("ok", "")
+    assert _judge_read(spec, SdoResult(ok=True, value="0x00"))[0] == "fail"
+    status, why = _judge_read(spec, SdoResult(ok=True, value="0x6948"), is_text=True)
+    assert status == "fail" and '"Hi"' in why

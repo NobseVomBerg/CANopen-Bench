@@ -337,7 +337,7 @@ Jeder Schritt ist ein Ein-Schlüssel-Mapping.
 |---|---|---|---|
 | `nmt` | `nmt: start` oder `nmt: {cmd, node: all\|<wert>}` | NMT-Kommando; Kurzform zielt auf das DUT, `node: all` = Broadcast | Fehler nur ohne Verbindung → ERROR |
 | `sdo_read` | `{index, sub, into?, expect?, expect_abort?, mask?, node?}` | SDO-Upload; **das Ergebnis landet nur mit `into` in einem Register** — ohne `into` wird keines beschrieben, ein früher gemerkter Wert in R0 bleibt also stehen; numerisch als int, nicht-numerische Antworten (Strings) als 0 | Abort/Timeout ohne `expect_abort` → FAIL; `expect` verfehlt → FAIL |
-| `sdo_write` | `{index, sub, value, size?, expect_abort?, node?}` | SDO-Download; `value` darf Register/Builtin sein — dann bestimmt `size` (1/2/4 Bytes, Default 4) die Breite; literale Hex-Strings behalten ihre eigene Breite | Abort/Timeout ohne `expect_abort` → FAIL; mit `expect_abort` (wie bei `sdo_read`) muss **genau dieser** Abort-Code kommen — ein erfolgreicher Write oder ein anderer Code → FAIL |
+| `sdo_write` | `{index, sub, value \| text, size?, expect_abort?, node?}` | SDO-Download; `value` darf Register/Builtin sein — dann bestimmt `size` (1/2/4 Bytes, Default 4) die Breite; literale Hex-Strings behalten ihre eigene Breite. Mit `text` statt `value` gehen die Zeichen eines String-Objekts hinaus (siehe „`sdo_write` im Detail") | Abort/Timeout ohne `expect_abort` → FAIL; mit `expect_abort` (wie bei `sdo_read`) muss **genau dieser** Abort-Code kommen — ein erfolgreicher Write oder ein anderer Code → FAIL |
 | `wait` | `wait: 1.5` oder `{s, note?}` oder `{ms, note?}` | Sekunden (`s`) bzw. Millisekunden (`ms`) warten. Die Mapping-Form gibt es, damit ein Warten seine `note` tragen kann: „wait 4 s" sagt im Report nichts, „warten auf Reset und Lifter-Zyklus" sagt, warum vier. `ms` ist ein Wert wie jeder andere — Zahl, Hex-String oder **Register** (`{ms: R0}`) — und wird erst beim Ausführen aufgelöst: ein Fall liest, wie lange das Gerät etwas sperrt (eine Verzögerung in ms), und wartet genau so lange. Im Bericht: `wait R0 = 2000 ms`. `s` bleibt eine Zahl. Ein Stopp beendet auch ein laufendes Warten | — |
 | `wait_for` | `{heartbeat: <zustand>, timeout, node?, on_timeout?, text?}` **oder** `{cob: <wert> \| [<wert>, …], timeout, data?: "00" \| [...], into?: Rn, value_into?: Rn, on_timeout?, text?}` | auf Heartbeat-Zustand warten oder (v2) auf einen Frame mit dieser COB-ID, optional mit Datenpräfix. `cob`/`data` als **Liste** racen mehrere (COB, Präfix)-Paare **gleichzeitig in einem Wait** (nicht nacheinander) — mit `into: Rn` landet der Index des zuerst getroffenen Paars in diesem Register (ohne `into` wird kein Register beschrieben); mit `value_into: Rn` landen die **Nutzdaten** des getroffenen Frames in diesem Register — als Zahl, niedrigstes Byte zuerst wie jeder CANopen-Wert, über **alle** Bytes des Frames: eine 4-Byte-PDO kommt als der U32 an, den das Gerät gesendet hat, ein längeres Frame als entsprechend breitere Zahl (ein Register ist eine ganze Zahl ohne Breite; ein Teilfeld holt man mit `and`/`div` heraus). Damit kann ein Fall mit dem Wert einer PDO rechnen statt ihn nur zu vergleichen; damit lässt sich ein Nebensignal (z. B. Addr-End) nicht mehr verpassen, während auf das Hauptsignal gewartet wird — kein blindes Zeitfenster zwischen zwei getrennten Polls mehr nötig. Der Schritt liest den **Trace** (die Aufzeichnung dessen, was der Bus tatsächlich getragen hat), nicht eine ab Schrittbeginn laufende Subskription: es zählt daher auch ein Frame, das **kurz vor** dem Schritt eingetroffen ist (`core.FRAME_LOOKBACK_S`, 400 ms — nicht das `timeout`: wie lange der Fall zu warten bereit ist und wie alt ein Frame sein darf, um noch das Jetzt zu beschreiben, sind zwei verschiedene Fragen. Das Fenster überbrückt ein Gerät, das kurz still ist — eine Kalibrierung kann seine Threads 150–180 ms anhalten, in denen nichts eine PDO auslöst). **Nie über den Start des Testfalls hinaus**: was davor auf dem Bus lag, beschreibt ein Gerät, das seither umgeschaltet, zurückgesetzt oder neu adressiert wurde — bei einem wiederholten Fall den vorherigen Durchlauf. Ein Gerät antwortet, wenn es soweit ist — nicht, wenn der Prüfstand gerade hinsieht. Von einer **PDO** wird dabei **nur das neueste** Frame ihrer COB-ID befragt: eine PDO trägt einen Zustand, den das Gerät wiederholt, und das Frame davor beschreibt einen vergangenen Moment. Ein Schritt, der auf eine Änderung wartet, wird also nicht vom Zustand davor bedient. Alles andere ist ein Ereignis und zählt im Fenster auch dann, wenn auf derselben COB-ID danach noch etwas kam — der Boot-up hinter dem ersten Heartbeat etwa. **Ein Boot-up beantwortet nur ein `wait_for`**: er sagt „ich bin gerade gestartet", einmal je Start. Hat er ein `wait_for` erfüllt, zählt er für kein späteres desselben Falls mehr, und ein älterer auch nicht — ein Fall, der ein Gerät zweimal neu startet, wartet beim zweiten Mal also auf den zweiten Boot-up, auch wenn der erste noch im Fenster liegt. Heartbeats sind davon ausgenommen (sie sagen einen Zustand). Eigene gesendete Frames (TX) zählen nicht als Antwort. Mit `on_timeout: <label>` wird bei Timeout dorthin **gesprungen** statt FAIL. Mit `text` steht der Text, solange der Schritt wartet, als Dialog an der Bench — für eine Handlung am Gerät (Taste drücken, Versorgung schalten), auf die das Gerät antwortet. Der Dialog hat kein OK: er geht von selbst, sobald das Frame oder der Zustand da ist. Ein `manual` davor brauchte ein OK, und was das Gerät antwortete, während dessen Dialog noch offen war, lag bei Beginn des Wartens schon vor dem Rückblick | Timeout → FAIL (ohne `on_timeout`); Abbrechen im Dialog (`text`) → ERROR |
 | `expect_no_frame` | `{cob: <wert>, timeout: <s>}` | prüft, dass auf dieser COB-ID `timeout` Sekunden lang **kein** Frame kommt (eigene TX zählen nicht) — ein Heartbeat, der aufhören muss, ein Gerät, das schweigen muss. Gezählt wird **ab Schrittbeginn**, ohne den Rückblick von `wait_for`: das Frame kurz davor gehört zum Schritt davor (der letzte Heartbeat vor einem Befehl, der das Gerät verstummen lässt) | Frame auf der COB-ID → FAIL, mit Inhalt und Zeitpunkt |
@@ -386,6 +386,42 @@ und `steps` sind getrennte Programme) und werden beim Parsen geprüft.
 - `mask`: optional zu `expect`; verglichen wird `(wert & mask) == (expect & mask)`.
 - `expect_abort`: erwarteter SDO-Abort-Code; ein Wert oder anderer Abort → FAIL.
   `expect` und `expect_abort` schließen sich aus.
+- Ein Objekt, das die EDS einen String nennt, wird als Zeichen verglichen:
+  `expect: "Hello"`. Ein leerer String ist `expect: ""`.
+
+### `sdo_write` im Detail
+
+Ein Schritt schreibt entweder eine Zahl (`value`) oder einen Text (`text`),
+nie beides.
+
+```yaml
+- sdo_write: {index: "0x2400", sub: 2, text: "Hello"}            # 5 Bytes
+- sdo_write: {index: "0x2400", sub: 2, text: "Hello", size: 20}  # 20 Bytes
+- sdo_write: {index: "0x2400", sub: 2, text: "123456789012345678901",
+              expect_abort: "0x06070012"}
+```
+
+- `text` sind die Zeichen eines String-Objekts (VISIBLE_STRING), ein Byte
+  je Zeichen. Übertragen wird der Text so lang, wie er ist: CiA 301
+  erlaubt, einen String kürzer zu schreiben, als das Objekt ist.
+- `size` füllt den Text mit Null-Bytes auf diese Länge in Bytes auf, für
+  ein Gerät, das immer das ganze Objekt verlangt. Die Länge eines
+  String-Objekts steht in keiner EDS, deshalb nennt sie der Schritt.
+- Ein Text wird nie gekürzt, auch nicht auf `size`. Ein zu langer Text
+  geht hinaus, wie er ist, und das Gerät lehnt ihn ab. So prüft ein Fall
+  den Abbruch `0x06070012`.
+- Der Text steht in Anführungszeichen und ist wörtlich gemeint: `"R0"`
+  und `"$node"` sind die Zeichen, kein Register und kein Builtin. Ohne
+  Anführungszeichen liest YAML `0x10` als die Zahl 16; das ist ein
+  Schemafehler.
+- Nur ASCII. Ein Umlaut ist je nach Kodierung ein Byte oder zwei, und
+  der Prüfstand wählt keine Kodierung für das Gerät. Bytes, die keine
+  Zeichen sind, schreibt `value` als Hex-Literal (niedrigstes Byte
+  zuletzt geschrieben: `"0x6F6C6C6548"` sind die Bytes von „Hello").
+- Ein leerer Text (`text: ""`) geht als ein Null-Byte hinaus, weil ein
+  Transfer mindestens ein Byte trägt.
+- Im Report steht der Text in Anführungszeichen, mit `size` auch die
+  Länge: `write 0x2400:0x02 = "Hello" (20 bytes)`.
 
 ## Vollständigkeits- und Schutzregeln
 

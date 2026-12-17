@@ -1063,3 +1063,134 @@ def test_the_panel_takes_the_width_from_the_eds(tmp_path):
 
     bench.dispatch("panel_set", {"idx": "0x2061", "sub": "00", "val": "-500"})
     assert bench.obj_vals["0x2061:00"] == "0xFE0C"
+
+
+# -- text typed into the box of a string object ------------------------------
+
+STRING_EDS = TEXT_EDS + """
+[2070]
+ParameterName=Display line
+ObjectType=0x7
+DataType=0x0009
+AccessType=rw
+DefaultValue=
+
+[2071]
+ParameterName=Label
+ObjectType=0x7
+DataType=0x0009
+AccessType=rw
+DefaultValue=Init
+"""
+
+STRING_PANEL = """
+name: Sample Device
+match: {eds: "dut_alpha*"}
+groups:
+  - title: Display
+    fields:
+      - {label: Line,  obj: "0x2070:00", rw: true}
+      - {label: Label, obj: "0x2071:00", rw: true, size: 8}
+      - {label: Count, obj: "0x2000:00", rw: true}
+"""
+
+
+def _bench_with_strings(tmp_path) -> Bench:
+    bench = _bench_with_text_eds(tmp_path, STRING_PANEL)
+    for entry in bench.db.eds_list():
+        if entry["enabled"]:
+            bench.db.eds_write_file(entry["file"], STRING_EDS)
+    bench._ods.retarget(bench.db.eds_dir)
+    return bench
+
+
+def _panel_vals(bench) -> dict:
+    fields = bench.snapshot()["objects"]["panel"]["groups"][0]["fields"]
+    return {f["label"]: f["val"] for f in fields}
+
+
+def test_a_word_typed_into_a_string_object_is_staged_as_its_characters(tmp_path):
+    """The box shows a string as the word it is, so the word is what it
+    takes back: as many bytes as it has letters."""
+    bench = _bench_with_strings(tmp_path)
+    bench.dispatch("obj_set", {"idx": "0x2070", "sub": "00", "val": "Hello"})
+    assert bench.obj_vals["0x2070:00"] == "0x6F6C6C6548"
+    assert _panel_vals(bench)["Line"] == "Hello"
+    # digits are characters here: thirty would be one byte, "30" is two
+    bench.dispatch("obj_set", {"idx": "0x2070", "sub": "00", "val": "30"})
+    assert bench.obj_vals["0x2070:00"] == "0x3033"
+    # a number stays a number
+    bench.dispatch("obj_set", {"idx": "0x2000", "sub": "00", "val": "30"})
+    assert int(bench.obj_vals["0x2000:00"], 16) == 30
+
+
+def test_quotes_and_hex_in_a_string_box_mean_what_they_say(tmp_path):
+    """``0x…`` is the bytes as the number they are, which is how the box
+    prints a string that is not printable. Quotes are not part of the
+    text, and are the way to write what would be read otherwise."""
+    bench = _bench_with_strings(tmp_path)
+    bench.dispatch("obj_set", {"idx": "0x2070", "sub": "00", "val": "0x6948"})
+    assert int(bench.obj_vals["0x2070:00"], 16) == 0x6948
+    assert _panel_vals(bench)["Line"] == "Hi"
+    bench.dispatch("obj_set", {"idx": "0x2070", "sub": "00", "val": '"0x10"'})
+    assert _hex_to_text(bench.obj_vals["0x2070:00"]) == "0x10"
+    bench.dispatch("obj_set", {"idx": "0x2070", "sub": "00", "val": '" a "'})
+    assert _hex_to_text(bench.obj_vals["0x2070:00"]) == " a "
+    bench.dispatch("obj_set", {"idx": "0x2070", "sub": "00", "val": '""'})
+    assert bench.obj_vals["0x2070:00"] == "0x00"
+    assert _panel_vals(bench)["Line"] == ""      # the empty string, not 0x00
+
+    bench.dispatch("obj_set", {"idx": "0x2070", "sub": "00", "val": "Grün"})
+    assert bench.obj_vals["0x2070:00"] == "0x00"  # refused, not staged
+    assert "rejected" in bench.logs[-1]["msg"] and "ASCII" in bench.logs[-1]["msg"]
+
+
+def test_a_panel_field_with_a_size_fills_the_text_up(tmp_path):
+    """For the device that wants the whole object: the file says how many
+    bytes, and what is typed is filled up to them with zeros."""
+    bench = _bench_with_strings(tmp_path)
+    bench.dispatch("panel_set", {"idx": "0x2071", "sub": "00", "val": "Hi"})
+    assert bench.obj_vals["0x2071:00"] == "0x0000000000006948"
+    assert _panel_vals(bench)["Label"] == "Hi"
+    bench.dispatch("panel_set", {"idx": "0x2071", "sub": "00", "val": "longer than 8"})
+    assert _hex_to_text(bench.obj_vals["0x2071:00"]) == "longer than 8"   # never cut
+    # without a size: as long as the text
+    bench.dispatch("panel_set", {"idx": "0x2070", "sub": "00", "val": "Hi"})
+    assert bench.obj_vals["0x2070:00"] == "0x6948"
+    # and a number box is not asked
+    bench.dispatch("panel_set", {"idx": "0x2000", "sub": "00", "val": "30"})
+    assert int(bench.obj_vals["0x2000:00"], 16) == 30
+
+
+def test_a_typed_text_reaches_the_bus_as_its_bytes(tmp_path):
+    from canopen_bench.bus.canopen_bus import _hex_to_bytes
+
+    bench = _bench_with_strings(tmp_path)
+    sent: list[bytes] = []
+    write = bench.bus.sdo_write
+
+    def spy(node, idx, sub, value, timeout=None):
+        sent.append(_hex_to_bytes(value))
+        return write(node, idx, sub, value, timeout)
+
+    bench.bus.sdo_write = spy
+    bench.dispatch("panel_set", {"idx": "0x2070", "sub": "00", "val": "Hello"})
+    bench.dispatch("obj_write", {"idx": "0x2070", "sub": "00"})
+    # the EDS default of a string nobody read or typed over is a word,
+    # and the bus takes a number: it goes out as its characters too
+    bench.dispatch("obj_write", {"idx": "0x2071", "sub": "00"})
+    assert sent == [b"Hello", b"Init"]
+    assert bench.bus.sdo_read(1, "0x2070", "00").value == "0x6F6C6C6548"
+
+
+@pytest.mark.parametrize("field, complaint", [
+    ("{obj: '0x2070', size: 0}", "filled up to"),
+    ("{obj: '0x2070', size: twenty}", "filled up to"),
+    ("{obj: '0x2070', size: 8, unit: mm}", "size belongs to the text"),
+    ("{obj: '0x2070', size: 8, base: hex}", "size belongs to the text"),
+    ("{obj: '0x2070', size: 8, widget: flag, bit: 1}", "size belongs to the text"),
+])
+def test_a_size_that_cannot_be_a_text_length_is_an_error(field, complaint):
+    with pytest.raises(PanelError) as caught:
+        parse_panel(f"groups: [{{title: A, fields: [{field}]}}]", "broken.panel.yaml")
+    assert complaint in str(caught.value)
