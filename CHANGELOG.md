@@ -153,6 +153,9 @@ commit behind it.
   `testSteps.log` in the results folder, capped at 100 MB
 - `expect_emcy` and `expect_no_emcy` name the node they are about in
   the report
+- `dut: none` in a case's header: a case of plugin steps, waits and
+  dialogs has no device and starts with none ticked. A step that
+  would go to the case's device is an error when the file is read
 
 #### Firmware download (SWDL)
 
