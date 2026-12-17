@@ -3024,3 +3024,42 @@ def test_a_case_for_the_selected_device_still_wants_one(tc_bench):
     tc_bench.dispatch("run_start", {})
     assert not tc_bench.running
     assert any("no target device" in ln["msg"] for ln in tc_bench.logs)
+
+
+# -- sdo_write puts a text into a string object -------------------------------
+
+TEXT_WRITE_TC = """\
+id: "0065"
+name: "a text into a string object"
+steps:
+  - sdo_write: {index: "0x2004", sub: "0x00", text: "Hello"}
+  - sdo_read: {index: "0x2004", sub: "0x00", expect: "Hello"}
+  - sdo_write: {index: "0x2004", sub: "0x00", text: "Hi", size: 4}
+  - sdo_read: {index: "0x2004", sub: "0x00", expect: "Hi"}
+"""
+
+
+def test_a_case_writes_a_text_and_reads_it_back(tc_bench, monkeypatch):
+    """What the bus is handed is the bytes of the text, as long as the
+    text is or filled up to the size; the report shows the text."""
+    from canopen_bench.bus.canopen_bus import _hex_to_bytes
+    from canopen_bench.bus.interface import SdoResult
+
+    sent: list[bytes] = []
+
+    def write(node, index, sub, value, timeout=None):
+        sent.append(_hex_to_bytes(value))
+        tc_bench.bus._store_value(node, int(index, 16), int(sub, 16), value)
+        return SdoResult(ok=True, value=value)
+
+    # the seed EDS makes its only string read-only; the store behind it
+    # takes the bytes all the same
+    monkeypatch.setattr(tc_bench.bus, "sdo_write", write)
+    _add_tc(tc_bench, "TC0065_text.yaml", TEXT_WRITE_TC)
+    run_selected(tc_bench, {"0065"})
+    said = " ".join(ln["msg"] for ln in tc_bench.logs)
+    assert tc_bench.results == {"0065": "PASS"}, said
+    assert sent == [b"Hello", b"Hi\x00\x00"]
+    steps = tc_bench._run_cases[0].steps
+    assert steps[0].text.startswith('write 0x2004:0x00 = "Hello"'), steps[0].text
+    assert '= "Hi" (4 bytes)' in steps[2].text, steps[2].text

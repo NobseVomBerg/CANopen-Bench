@@ -97,6 +97,10 @@ commit behind it.
   the table, the panel, the trace and the report alike
 - Editable values in the object table and the favorites panel (stage a
   value, then Write sends it), sized to the EDS-declared width
+- A string object takes text: what is typed into its box in the table or
+  a panel is written as its characters, as many bytes as it has. A panel
+  field's `size` fills it up with zero bytes for a device that wants the
+  whole object
 - A plugin's headers name objects, and that name wins over the EDS's in
   every view; `object_units` adds the physical unit and scaling no EDS
   carries
@@ -156,6 +160,10 @@ commit behind it.
 - `dut: none` in a case's header: a case of plugin steps, waits and
   dialogs has no device and starts with none ticked. A step that
   would go to the case's device is an error when the file is read
+- `sdo_write` takes `text` in place of `value`: the characters of a
+  string object, as many bytes as the text has, filled up to `size`
+  where one is given and never cut. `sdo_read` reads an empty string
+  as `expect: ""`
 
 #### Firmware download (SWDL)
 
@@ -177,6 +185,7 @@ commit behind it.
   that describe themselves (`docs/mcp.md`). Plugins add their own
 - `sdo_read` answers what the value means, as a report line does: text,
   signed value, flag and enum names, unit
+- `sdo_write` takes `text` in place of `value` for a string object
 - `swdl` takes several devices in one run and uses the transfer the
   installed strategy prefers; `firmware_upload` copies a file from the
   bench's computer into the library

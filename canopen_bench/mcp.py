@@ -34,7 +34,7 @@ from starlette.responses import JSONResponse, Response
 
 from . import __version__
 from . import testcases as tclib
-from .core import NMT_LABEL, NMT_STATE, _hex_to_text
+from .core import NMT_LABEL, NMT_STATE, _string_text, _text_to_hex
 from .plugin import McpTool
 from .values import describe, parse_value
 
@@ -262,7 +262,7 @@ def _reading(b, node: int, idx: str, sub: str, value) -> dict:
     sign, flag and enum names from the headers, a scaled value with its unit."""
     info = b._object_info(node, idx, sub)
     if info is not None and info.is_text:  # real buses hand a string over as a number, back to front
-        text = _hex_to_text(value) if str(value).lower().startswith("0x") else str(value)
+        text = _string_text(value) if str(value).lower().startswith("0x") else str(value)
         return {"text": text} if text is not None else {}
     if not str(value).lower().startswith("0x"):
         return {}
@@ -283,6 +283,10 @@ async def sdo_write(b, a):
     _connected(b)
     node = _device(b, a["node"])["node"]
     idx, sub = _addr(b, a, node)
+    if ("value" in a) == ("text" in a):
+        raise ValueError("give a value or a text, one of the two")
+    if "text" in a:
+        return await _write_text(b, node, idx, sub, a)
     info = b._object_info(node, idx, sub)
     num = _num(b, a["value"], "value", node)
     width = int(a.get("size") or (info.width if info else 0))
@@ -299,6 +303,23 @@ async def sdo_write(b, a):
     b.remember(f"{idx}:{sub}", value, node)
     b.log(f"SDO  write {idx}:{sub} ← {value} (node {node}) · MCP", "sdo")
     return {"ok": True, "written": value}
+
+
+async def _write_text(b, node: int, idx: str, sub: str, a: dict) -> dict:
+    """Characters into a string object: as many bytes as the text has, filled up with zero bytes to
+    ``size`` where one is given. Never cut short — a text the object cannot hold is the device's to
+    refuse."""
+    text = a["text"]
+    if not isinstance(text, str):
+        raise ValueError(f"text {text!r} is not a string")
+    value = _text_to_hex(text, int(a.get("size") or 0))
+    res = await asyncio.to_thread(b.bus.sdo_write, node, idx, sub, value)
+    if not res.ok:
+        b.log(f"SDO  write {idx}:{sub} ✗ abort {res.abort} (node {node}) · MCP", "emcy0")
+        return {"ok": False, "abort": res.abort}
+    b.remember(f"{idx}:{sub}", value, node)
+    b.log(f'SDO  write {idx}:{sub} ← "{text}" (node {node}) · MCP', "sdo")
+    return {"ok": True, "written": value, "text": text}
 
 
 def nmt(b, a):
@@ -570,13 +591,16 @@ TOOLS = [
     McpTool("sdo_read", "Read one object of a device by SDO. Besides the raw value: a string object "
             "as text, a signed one with its sign, flag/enum names and units where the headers say.", sdo_read,
             {"node": _NODE, **_ADDR}, ("node", "index")),
-    McpTool("sdo_write", "Write one object of a device by SDO. Sized from the device's EDS "
-            "unless size is given.", sdo_write,
+    McpTool("sdo_write", "Write one object of a device by SDO: a number as value, sized from the "
+            "device's EDS unless size is given, or the characters of a string object as text.", sdo_write,
             {"node": _NODE, **_ADDR,
              "value": {"type": ["string", "integer"], "description": 'e.g. "0x01F4", 500, or symbols '
                        'joined with "+"'},
-             "size": {"type": "integer", "description": "bytes (1, 2, 4) when the EDS does not say"}},
-            ("node", "index", "value")),
+             "text": {"type": "string", "description": "instead of value: characters for a string "
+                      "object, one byte each (ASCII), as many bytes as the text has"},
+             "size": {"type": "integer", "description": "of a value: bytes (1, 2, 4) when the EDS does "
+                      "not say; of a text: the length it is filled up to with zero bytes"}},
+            ("node", "index")),
     McpTool("nmt", "Send an NMT command to one device or to all.", nmt,
             {"cmd": {"type": "string", "enum": ["start", "stop", "preop", "reset", "resetcomm"]},
              "node": {"type": ["integer", "string"], "description": 'node-ID, or "all" (default)'}},

@@ -142,6 +142,14 @@ class ObjectInfo:
         return self.data_type in TEXT_TYPES
 
     @property
+    def takes_text(self) -> bool:
+        """Whether what somebody types into this object's box is its
+        characters. A VISIBLE_STRING only: its bytes are the letters, one
+        each. A UNICODE_STRING is text too, but two bytes a letter, and
+        the bench reads and writes that one as the bytes it is."""
+        return self.data_type == odlib.VISIBLE_STRING
+
+    @property
     def signed_bits(self) -> int:
         """The width a negative number of this object is written at, or 0
         where it has no sign. ``PanelField.show``/``to_raw`` and the

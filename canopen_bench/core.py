@@ -512,7 +512,7 @@ def _judge_read(spec: dict, res: SdoResult, is_text: bool = False) -> tuple[str,
     if "expect" not in spec:
         return "ok", ""
     got, exp = _as_int(res.value), _as_int(spec["expect"])
-    if is_text and "mask" not in spec and _hex_to_text(res.value) == _unquoted(spec["expect"]):
+    if is_text and "mask" not in spec and _string_text(res.value) == _unquoted(spec["expect"]):
         return "ok", ""
     if got is None or exp is None:
         # One side is not a number, so this is a text comparison — and the
@@ -531,7 +531,7 @@ def _judge_read(spec: dict, res: SdoResult, is_text: bool = False) -> tuple[str,
     ok = (got & mask) == (exp & mask) if mask is not None else got == exp
     if ok:
         return "ok", ""
-    if is_text and mask is None and (text := _hex_to_text(res.value)) is not None:
+    if is_text and mask is None and (text := _string_text(res.value)) is not None:
         return "fail", f'{where} = "{text}", expected {_unquoted(spec["expect"])!r}'
     detail = f" (mask {_hexstr(spec['mask'])})" if mask is not None else ""
     return "fail", f"{where} = {res.value}, expected {_hexstr(spec['expect'])}{detail}"
@@ -592,7 +592,13 @@ def _step_text(key: str, val) -> str:
     if key == "sdo_read":
         return f"read {_hexstr(val['index'])}:{_subhex(val['sub'])}"
     if key == "sdo_write":
-        return f"write {_hexstr(val['index'])}:{_subhex(val['sub'])} = {val['value']}"
+        where = f"write {_hexstr(val['index'])}:{_subhex(val['sub'])}"
+        if "text" in val:
+            # in quotes, the way a read prints a string back; the filled
+            # length beside it, because that is what goes on the wire
+            filled = f" ({val['size']} bytes)" if "size" in val else ""
+            return f'{where} = "{val["text"]}"{filled}'
+        return f"{where} = {val['value']}"
     if key == "wait":
         if isinstance(val, dict) and "ms" in val:
             return f"wait {val['ms']} ms"
@@ -847,6 +853,43 @@ def _hex_to_text(value: object) -> str | None:
     return raw.decode("ascii")
 
 
+def _string_text(value: object) -> str | None:
+    """The same for an object the EDS calls a string, where nothing but
+    zero bytes is an answer too: the empty string. Asked of any other
+    object that would turn every zero into text, which is why it is a
+    second function and the caller says which one it has."""
+    digits = str(value).strip()
+    if digits[:2].lower() == "0x" and digits[2:] and not digits[2:].strip("0"):
+        return ""
+    return _hex_to_text(value)
+
+
+def _text_to_hex(text: str, size: int = 0) -> str:
+    """Characters as the hex literal the bus sends them from: the way
+    back from ``_hex_to_text``.
+
+    The bus takes a number and sends its bytes lowest first, as many as
+    the literal has digits. So the text goes in back to front, and its
+    length is the length of the transfer: "Hello" is five bytes on the
+    wire. CiA 301 lets a string be written shorter than the object is.
+
+    ``size`` is for the device that wants the whole object every time:
+    the text is filled up to that many bytes with zeros. A text longer
+    than that goes out as it is — the device's abort says more than
+    characters that were dropped on the way.
+
+    An empty text is one zero byte, because a transfer carries at least
+    one. Only ASCII: one character, one byte, and no encoding to guess.
+    """
+    try:
+        raw = text.encode("ascii")
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"{text[exc.start]!r} is not an ASCII character — "
+                         "a string object takes one byte a character") from None
+    raw = raw.ljust(max(int(size or 0), 1), b"\x00")
+    return "0x" + raw[::-1].hex().upper()
+
+
 def _write_value(val: dict, regs: dict, builtins: dict) -> str:
     """The hex literal an sdo_write actually puts on the wire.
 
@@ -857,7 +900,12 @@ def _write_value(val: dict, regs: dict, builtins: dict) -> str:
 
     `size` wins where it is given. Without one, a literal's own digits are
     the width — that is how a two-byte object is written as "0x001E".
+
+    A step with `text` writes characters instead (see ``_text_to_hex``):
+    as many bytes as the text has, filled up to `size` where one is given.
     """
+    if "text" in val:
+        return _text_to_hex(val["text"], val.get("size") or 0)
     raw = val["value"]
     declared = val.get("size")
     if (declared is None and isinstance(raw, str)
@@ -2362,7 +2410,8 @@ class Bench:
             # run held still, and that is the number to hold against the
             # delay the case read from the device
             text = f"wait {val['ms']} = {_resolve(val['ms'], regs, builtins or {})} ms"
-        if key == "sdo_write" and regs is not None and isinstance(val, dict):
+        if key == "sdo_write" and regs is not None and isinstance(val, dict) \
+                and "text" not in val:
             actual = _write_value(val, regs, builtins or {})
             # only when it says something the value in the line does not —
             # a literal is already there, in whatever width it was written
@@ -2586,7 +2635,7 @@ class Bench:
         # to front, and nobody recognises their device name in that
         info = self._sel_info(idx, sub)
         if info is not None and info.is_text:
-            text = _hex_to_text(value)
+            text = _string_text(value)
             if text is not None:
                 return f'"{text}"'
         return _in_base_of(value, like)
@@ -5195,6 +5244,9 @@ class Bench:
         if not text.strip():
             self._stage(key, "")
             return
+        info = self._object_info(self._target_node(), p["idx"], p["sub"])
+        if info is not None and info.takes_text and self._stage_typed_text(key, text):
+            return
         owner = self._owner()
         try:
             value = parse_value(text, self._fields_for(key, owner), self._symbols_of(owner))
@@ -5205,7 +5257,6 @@ class Bench:
         # two's complement of the object's own width, because that is the
         # only width at which a two's complement is itself — the digits of
         # whatever the last read happened to answer are not it
-        info = self._object_info(self._target_node(), p["idx"], p["sub"])
         bits = info.signed_bits if info is not None else 0
         if value < 0:
             if not bits:
@@ -5222,6 +5273,34 @@ class Bench:
         # what the box *shows* for -500, and a field that will not accept
         # back what it just printed is worse than one that is strict
         self._stage(key, f"0x{value:0{self._staged_width(key, info, bits)}X}")
+
+    def _stage_typed_text(self, key: str, typed: str, size: int = 0) -> bool:
+        """What was typed into the box of a string object, staged as its
+        characters. False where it was not text, and the caller goes on as
+        with any other object.
+
+        The box shows a string as the word it is, so the word is what it
+        takes back: ``Hello`` is five characters, and ``30`` is the two
+        characters and not the number thirty. Two spellings mean something
+        else. ``0x…`` is the bytes written as the number they are, as the
+        table always took them — a string that is not printable is shown
+        that way, and a box has to accept what it prints. And quotes are
+        not part of the text: ``"0x10"`` is four characters, ``""`` is the
+        empty string, and spaces at either end count inside them.
+
+        ``size`` fills the text up with zero bytes (``_text_to_hex``).
+        """
+        typed = typed.strip()
+        quoted = len(typed) >= 2 and typed[0] == typed[-1] == '"'
+        if not quoted and typed[:2].lower() == "0x" and _typed_number(typed) is not None:
+            return False
+        try:
+            value = _text_to_hex(typed[1:-1] if quoted else typed, size)
+        except ValueError as exc:
+            self.log(f"OBJ  {key} ← {typed!r} rejected — {exc}", "emcy0")
+            return True
+        self._stage(key, value)
+        return True
 
     def _stage(self, key: str, value: str) -> None:
         """A value the operator set and has not written: into the table,
@@ -5329,6 +5408,15 @@ class Bench:
             # padded to each device's own width: two EDS may not agree
             info = self._object_info(node, idx, sub)
             value = self._pad_hex(staged, info.width if info else 0)
+            if info is not None and info.takes_text and value[:2].lower() != "0x":
+                # the text of an EDS default that nobody read or typed
+                # over: the bus takes a number, and "Hello" is none
+                try:
+                    value = _text_to_hex(value)
+                except ValueError as exc:
+                    self.log(f"SDO  write {idx}:{sub} ← {value!r} rejected — {exc} "
+                             f"(node {node})", "emcy0")
+                    continue
             res = self.bus.sdo_write(node, idx, sub, value)
             if res.ok:
                 # a write the device accepted is what it holds now — remembered
@@ -5480,9 +5568,10 @@ class Bench:
         # it, the EDS's where no plugin has one (_label)
         name = self._label(f.idx, f.sub, info.name if info is not None else "", owner)
         if raw and f.widget == "number" and info is not None and info.is_text:
+            text = _string_text(raw)
             return {"idx": f.idx, "sub": f.sub, "label": f.label, "unit": "",
                     "name": name, "wo": info.access == "wo",
-                    "rw": f.rw, "widget": "number", "val": _hex_to_text(raw) or str(raw),
+                    "rw": f.rw, "widget": "number", "val": str(raw) if text is None else text,
                     "src": src, "age": round(age, 1)}
         # a unit and a scale belong to a number; the widgets that mean a
         # name or a bit reject them in the file, and must not pick one up
@@ -5642,6 +5731,11 @@ class Bench:
                 if fld is not None else None)
         bits = info.signed_bits if info is not None else 0
         key = f"{p['idx']}:{p['sub']}"
+        # a string object shows its characters and takes characters back,
+        # filled up to the length the file gives the field
+        if info is not None and info.takes_text and str(p.get("val", "")).strip() \
+                and self._stage_typed_text(key, str(p["val"]), fld.size):
+            return
         # the scale the box displayed it with — the owner's of this device,
         # or what is typed would be read in another family's units
         quantity = (self._quantity(key, fld.quantity, self._owner(node))

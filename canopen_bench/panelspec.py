@@ -56,7 +56,7 @@ from .values import Quantity, _digits_for
 
 #: what a field may say — anything else is a typo, and typos are loud here
 _FIELD_KEYS = {"label", "obj", "unit", "scale", "digits", "rw", "widget", "bit",
-               "lane", "base", "parts"}
+               "lane", "base", "parts", "size"}
 _WIDGETS = {"number", "enum", "flag"}
 _BASES = {"dec", "hex"}
 _GROUP_KEYS = {"title", "fields", "cols", "flow", "collapsed", "when"}
@@ -135,6 +135,10 @@ class PanelField:
     #: nobody can check. The ``0x`` the box prints is what closes the
     #: loop: type back what it shows and it means what it showed.
     base: str = "dec"
+    #: for a string object whose device wants it whole: the number of
+    #: bytes a typed text is filled up to with zeros. 0 writes the text
+    #: as long as it is, which CiA 301 allows and most devices take.
+    size: int = 0
     #: the readings of this value, where it is a word assembled out of
     #: several: a mode, a selection, a lock bit. They carry no address of
     #: their own — they are bits of this one — which is what lets a box
@@ -300,6 +304,15 @@ def _fields(raw, where: str, owner: tuple[str, str] | None = None) -> list[Panel
         if base == "hex" and (scale != 1.0 or "digits" in item or item.get("unit")):
             raise PanelError(f"{at}: base: hex is a bit pattern, not a quantity — "
                              f"scale, digits and unit have nothing to say beside it")
+        size = item.get("size", 0)
+        if "size" in item:
+            if isinstance(size, bool) or not isinstance(size, int) or size < 1:
+                raise PanelError(f"{at}: size is the number of bytes a typed text "
+                                 f"is filled up to")
+            if widget != "number" or base == "hex" or scale != 1.0 \
+                    or "digits" in item or item.get("unit"):
+                raise PanelError(f"{at}: size belongs to the text of a string "
+                                 f"object — a plain field without unit, scale or base")
         # the parts of a value. The row that owns them shows the value
         # whole; each part shows one reading of it and no address of its
         # own, because it has none — it is bits of the row above it
@@ -340,6 +353,7 @@ def _fields(raw, where: str, owner: tuple[str, str] | None = None) -> list[Panel
             bit=bit if widget == "flag" else None,
             lane=lane,
             base=base,
+            size=size,
             parts=parts,
         ))
     return out

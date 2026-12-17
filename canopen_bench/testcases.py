@@ -70,7 +70,9 @@ _NOTE = {"note"}
 # mapping-valued primitives: required fields, optional fields
 _STEP_FIELDS = {
     "sdo_read": ({"index", "sub"}, {"expect", "expect_abort", "mask", "into", "node"}),
-    "sdo_write": ({"index", "sub", "value"}, {"size", "expect_abort", "node"}),
+    #: `value` or `text`, one of the two: a number, or the characters of
+    #: a string object
+    "sdo_write": ({"index", "sub"}, {"value", "text", "size", "expect_abort", "node"}),
     #: `code`/`mask` ask about the CiA-301 error code, `mec`/`mec_mask`
     #: about the manufacturer error code in the frame's fourth byte, `reg`
     #: about the error register. Every part a step names has to agree; a
@@ -400,6 +402,21 @@ def _check_step(step: object, extensions: dict | None = None) -> str | None:
             if "into" in val and val["into"] not in REGISTERS:
                 return f"sdo_read: into must be a register R0–R15, got {val['into']!r}"
         if key == "sdo_write":
+            if ("value" in val) == ("text" in val):
+                return "sdo_write: needs a value or a text, one of the two"
+            if "text" in val:
+                # a string and nothing else: YAML reads an unquoted 0x10
+                # as sixteen, and "16" is not what was written
+                text = val["text"]
+                if not isinstance(text, str):
+                    return f"sdo_write: text {text!r} needs quotes — it is characters, not a number"
+                if not text.isascii():
+                    return (f"sdo_write: text {text!r} has a character that is not ASCII — "
+                            "a string object takes one byte a character")
+                size = val.get("size", 1)
+                if isinstance(size, bool) or not isinstance(size, int) or size < 1:
+                    return "sdo_write: size of a text is the number of bytes it is filled up to"
+                return None
             if not _is_value(val["value"]):
                 return f"sdo_write: invalid value {val['value']!r}"
             if "size" in val and val["size"] not in (1, 2, 4):

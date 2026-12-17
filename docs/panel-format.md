@@ -113,6 +113,7 @@ read asks for the condition objects too, so one Read settles them.
 | `lane` | enum only | Which of the object's declared fields this one shows, named by its symbol table or its label. Omitted takes the first |
 | `parts` | number only | The readings of this value, where it is a word assembled out of several — each an `enum` or a `flag`, each without an `obj` of its own. Drawn under the row that owns the object |
 | `base` | number only | `dec` (default) or `hex` — which base the value is shown in. Display only; typed input is hex only where it says `0x` |
+| `size` | string object only | The number of bytes a typed text is filled up to with zeros — see "Text" below |
 
 A field that gives neither `unit` nor `scale` takes whatever the plugin
 declared for that address (`BenchPlugin.object_units`,
@@ -253,6 +254,35 @@ one `lane` per part is the better box, because it says what the bits mean
 instead of what they are. `base: hex` is for the rest: the command word
 whose bits are a table in a manual, sent as a pattern and answered in a
 status object rather than read back.
+
+### Text
+
+A field on an object the EDS calls a VISIBLE_STRING shows its characters,
+and with `rw: true` it takes characters back. What is typed is the text:
+`Hello` is five bytes on the wire, and `30` is the two characters, not
+the number thirty. The object table reads its own box the same way.
+
+```yaml
+      - {label: Line 1, obj: "0x2400:02", rw: true}
+      - {label: Label,  obj: "0x2071:00", rw: true, size: 8}
+```
+
+A text is written as long as it is; CiA 301 lets a string be written
+shorter than its object. `size` is for the device that wants the whole
+object every time: the text is filled up to that many bytes with zeros.
+The length of a string object is in no EDS, which is why the field says
+it. A text longer than `size` is not cut — it goes out as it is and the
+device refuses it.
+
+Two spellings mean something else in such a box. `0x…` is the bytes
+written as the number they are, lowest byte last; that is how a string
+that is not printable is shown, and a box takes back what it prints. And
+quotes are not part of the text: `"0x10"` is four characters, `""` is the
+empty string, and spaces at either end count inside them. Only ASCII is
+taken, one byte a character.
+
+`size` belongs to a plain field: `unit`, `scale`, `digits`, `base: hex`
+and the other widgets are refused beside it.
 
 `scale` and `unit` are separate on purpose: `scale` computes, `unit`
 labels. A device storing tenths of a centinewton shows 16.0 with

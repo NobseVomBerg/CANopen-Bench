@@ -358,3 +358,39 @@ def test_the_405_on_a_get_is_followed_by_a_line_saying_it_is_expected(tmp_path, 
         assert client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 200
     notes = [r.getMessage() for r in caplog.records if r.name == "uvicorn.error"]
     assert len(notes) == 1 and "405 on /mcp" in notes[0] and "expected" in notes[0]
+
+
+def test_sdo_write_takes_a_text_for_a_string_object(bench, monkeypatch):
+    """As many bytes as the text has, or filled up to size; the answer names both the bytes and the
+    text, and a read gives the text back."""
+    sent = []
+
+    def write(node, idx, sub, value, timeout=None):
+        sent.append(value)
+        return SdoResult(True, value)
+
+    monkeypatch.setattr(bench.bus, "sdo_write", write)
+    wrote, failed = call(bench, "sdo_write", node=1, index="0x2004", text="Hello")
+    assert not failed and wrote == {"ok": True, "written": "0x6F6C6C6548", "text": "Hello"}
+    assert '"Hello"' in bench.logs[-1]["msg"] and "MCP" in bench.logs[-1]["msg"]
+    wrote, _ = call(bench, "sdo_write", node=1, index="0x2004", text="Hi", size=4)
+    assert wrote["written"] == "0x00006948"
+    assert sent == ["0x6F6C6C6548", "0x00006948"]
+
+
+def test_sdo_write_wants_a_value_or_a_text_and_not_both(bench):
+    text, failed = call(bench, "sdo_write", node=1, index="0x2004")
+    assert failed and "a value or a text" in text
+    text, failed = call(bench, "sdo_write", node=1, index="0x2004", value=1, text="1")
+    assert failed and "a value or a text" in text
+    text, failed = call(bench, "sdo_write", node=1, index="0x2004", text="Grün")
+    assert failed and "ASCII" in text
+
+
+def test_an_empty_string_object_reads_as_an_empty_text(bench, monkeypatch):
+    monkeypatch.setattr(bench, "_object_info", lambda node, idx, sub: ObjectInfo(
+        int(idx, 16), int(sub, 16), "x", 0x0009, 8, "rw"))
+    monkeypatch.setattr(bench.bus, "sdo_read",
+                        lambda node, idx, sub, timeout=None: SdoResult(True, "0x00"))
+    got, _ = call(bench, "sdo_read", node=1, index="0x2004")
+    assert got["text"] == ""

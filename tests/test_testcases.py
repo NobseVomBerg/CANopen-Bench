@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 from canopen_bench.testcases import _load_with_lines, load_catalog, parse_testcase
@@ -618,3 +619,34 @@ def test_a_case_without_a_device_may_name_a_node():
 def test_dut_takes_no_other_word():
     tc = parse_testcase(NO_DEVICE.replace("none", "nobody") + "  - wait: 0.5\n", "TC9101_demo.yaml")
     assert 'dut must be "selected", "none" or {code: ...}' in tc.error
+
+
+# -- sdo_write with a text ------------------------------------------------------
+
+def _write_step(step: str) -> str | None:
+    """The complaint about one sdo_write step, or None."""
+    case = 'id: "0001"\nname: "x"\nsteps:\n  - sdo_write: ' + step + "\n"
+    return parse_testcase(case, "TC0001_x.yaml").error
+
+
+def test_a_write_step_takes_a_text_in_place_of_a_value():
+    assert _write_step('{index: 0x2400, sub: 2, text: "Hello"}') is None
+    assert _write_step('{index: 0x2400, sub: 2, text: ""}') is None
+    assert _write_step('{index: 0x2400, sub: 2, text: "Hello", size: 20}') is None
+    assert _write_step('{index: 0x2400, sub: 2, text: "123456789012345678901", '
+                       'expect_abort: 0x06070012}') is None
+
+
+@pytest.mark.parametrize("step, complaint", [
+    ('{index: 0x2400, sub: 2}', "a value or a text"),
+    ('{index: 0x2400, sub: 2, value: 1, text: "1"}', "a value or a text"),
+    # YAML reads an unquoted 0x10 as sixteen: "16" is not what was written
+    ('{index: 0x2400, sub: 2, text: 0x10}', "needs quotes"),
+    ('{index: 0x2400, sub: 2, text: "Grün"}', "not ASCII"),
+    ('{index: 0x2400, sub: 2, text: "Hi", size: 0}', "filled up to"),
+    ('{index: 0x2400, sub: 2, text: "Hi", size: "4"}', "filled up to"),
+    # the width of a number stays what it was
+    ('{index: 0x2400, sub: 1, value: 1, size: 20}', "1, 2 or 4"),
+])
+def test_a_write_step_that_cannot_mean_a_text_is_refused(step, complaint):
+    assert complaint in (_write_step(step) or "")
