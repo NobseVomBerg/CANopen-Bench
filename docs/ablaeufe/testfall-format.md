@@ -30,7 +30,7 @@ grade: automated            # optional; automated | semi | manual | production
 tools: [PSU]                # optional; benötigte Zusatzgeräte, [] = keine
 est: "8.4 s"                # optional; erwartete Dauer, nur Anzeige
 dut: selected               # optional; Zielgerät der Bus-Schritte:
-                            #   selected (Default) | {code: "D28"}
+                            #   selected (Default) | {code: "D28"} | none
 variants: ["820", "920"]    # optional; HW-Varianten, für die der Fall gilt,
                             #   so wie das Gerät sie meldet. [] = alle
 on_fail: continue           # optional; continue (Default) | stop
@@ -47,6 +47,17 @@ Bus-Schritt darf per `node:` ein anderes Gerät ansprechen: ein Fall
 handelt von einem Prüfling, aber am Bus hängt manchmal mehr — ein zweites
 Gerät, das Material verbraucht, ein Gateway. Ohne diese Angabe ließe sich
 so ein Fall gar nicht aufschreiben.
+
+`dut: none` (ab 1.0.213) sagt, dass der Fall kein Gerät hat: Er besteht
+aus Schritten einer Erweiterung, Wartezeiten und Dialogen, etwa eine
+Vorführung am Prüfstand. Er startet, ohne dass in der Geräteliste etwas
+angehakt ist; verbunden sein muss die Bench weiterhin. Ein Schritt, der
+zum Gerät des Falls ginge, ist darin ein Fehler beim Einlesen: `$node`
+sowie `sdo_read`, `sdo_write`, `adjust`, `nmt` und `wait_for` mit
+`heartbeat` ohne eigenes `node:`. Mit `node:` dürfen sie stehen. Ein
+Schritt einer Erweiterung bekommt als Node-ID 0, wie in einem Ablauf.
+Eine ältere Bench kennt die Angabe nicht und zeigt den Fall als
+fehlerhaft.
 
 ### `button` — ein Ablauf mit eigenem Knopf
 

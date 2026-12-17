@@ -574,3 +574,47 @@ def test_a_value_naming_a_base_has_to_name_one_that_exists():
             f'id: "1"\nname: x\nsteps:\n  - mov: {{to: R1, value: "{text}"}}\n',
             "TC1_x.yaml")
         assert tc.error is None, f"{text}: {tc.error}"
+
+
+NO_DEVICE = """\
+id: "9101"
+name: "demonstration"
+dut: none
+steps:
+"""
+
+
+def test_a_case_can_say_that_it_has_no_device():
+    """A case made of a plugin's own steps and waits talks to nothing on
+    the bus, and was still refused until somebody ticked a device."""
+    tc = parse_testcase(NO_DEVICE + "  - wait: 0.5\n  - log: \"done\"\n", "TC9101_demo.yaml")
+    assert tc.error is None
+    assert tc.dut == "none"
+
+
+def test_a_case_without_a_device_cannot_reach_for_one():
+    """Said when the file is read. In the run it would be a request to
+    node 0, somewhere in the middle."""
+    for step, word in (('sdo_read: {index: "0x1000", sub: "0x00"}', "sdo_read"),
+                       ('sdo_write: {index: "0x2000", sub: "0x00", value: 1}', "sdo_write"),
+                       ("nmt: start", "nmt"),
+                       ("nmt: {cmd: start}", "nmt"),
+                       ("wait_for: {heartbeat: operational, timeout: 1}", "wait_for"),
+                       ('sdo_read: {index: "0x1000", sub: "0x00", node: "$node"}', "$node"),
+                       ('can_send: {cob: "0x600", data: ["$node"]}', "$node")):
+        tc = parse_testcase(NO_DEVICE + f"  - {step}\n", "TC9101_demo.yaml")
+        assert tc.error and word in tc.error and "dut: none" in tc.error, (step, tc.error)
+
+
+def test_a_case_without_a_device_may_name_a_node():
+    for step in ('sdo_read: {index: "0x1000", sub: "0x00", node: 5}',
+                 "nmt: {cmd: start, node: all}",
+                 "wait_for: {heartbeat: operational, timeout: 1, node: 5}",
+                 'wait_for: {cob: "0x705", timeout: 1}'):
+        tc = parse_testcase(NO_DEVICE + f"  - {step}\n", "TC9101_demo.yaml")
+        assert tc.error is None, (step, tc.error)
+
+
+def test_dut_takes_no_other_word():
+    tc = parse_testcase(NO_DEVICE.replace("none", "nobody") + "  - wait: 0.5\n", "TC9101_demo.yaml")
+    assert 'dut must be "selected", "none" or {code: ...}' in tc.error

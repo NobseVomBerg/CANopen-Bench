@@ -6821,6 +6821,10 @@ class Bench:
         return ("fail", builtins["failed"]) if builtins.get("failed") else ("ok", "")
 
     def _resolve_dut(self, tc: tclib.TestCase) -> int | None:
+        if tc.dut == "none":
+            # a case without a device runs as a flow does: on node 0, which
+            # no step of it reaches for (testcases._needs_dut)
+            return 0
         if isinstance(tc.dut, dict):
             code = str(tc.dut.get("code", ""))
             for d in self.devices:
@@ -8850,8 +8854,8 @@ class Bench:
                 "loading": self.tc_loading,
                 # the last column is what act_run_start's DUT guard reads:
                 # a case addressing its device by code carries its own
-                # target, only "selected" needs one picked in the Devices
-                # box. The demo rows below are shorter and so read as
+                # target and one with dut: none has none, only "selected"
+                # needs one picked in the Devices box. The demo rows below are shorter and so read as
                 # False, which is right — that catalog runs in sim mode
                 # and never touches a device. After it, the family the
                 # case is for ("" for every device's).

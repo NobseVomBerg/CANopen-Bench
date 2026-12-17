@@ -2978,3 +2978,49 @@ def test_a_string_object_holding_a_digit_reads_as_that_digit(tc_bench, monkeypat
     said = " ".join(ln["msg"] for ln in tc_bench.logs)
     assert tc_bench.results == {"0063": "PASS"}, said
     assert (tc_bench.sel_devices[0]["node"], "0x1008", "0x00") in asked
+
+
+NO_DEVICE_TC = """\
+id: "0064"
+name: "a demonstration"
+dut: none
+steps:
+  - stand.go: {speed: 3}
+  - wait: 0.01
+  - sdo_read: {index: "0x1000", sub: "0x00", node: 1}
+"""
+
+
+def test_a_case_without_a_device_runs_with_none_selected(tc_bench):
+    """It is made of a plugin's own steps and waits. The run still wants a
+    connected bench, and nothing ticked in the Devices box."""
+    from canopen_bench.plugin import StepType
+    got: list[int] = []
+
+    class Go(StepType):
+        key = "go"
+
+        async def execute(self, bench, bus, node, val, regs, builtins):
+            got.append(node)
+            return "ok", ""
+
+    tc_bench._step_types = {**tc_bench._step_types, "stand.go": Go()}
+    _add_tc(tc_bench, "TC0064_demo.yaml", NO_DEVICE_TC)
+    tc_bench.dispatch("dev_toggle", {"node": 1})  # deselect
+    assert not tc_bench.sel_devices
+    row = next(r for r in tc_bench.snapshot()["tests"]["catalog"] if r[0] == "0064")
+    assert row[9] is False, "the page would grey the Start button out"
+    run_selected(tc_bench, {"0064"})
+    said = " ".join(ln["msg"] for ln in tc_bench.logs)
+    assert tc_bench.results == {"0064": "PASS"}, said
+    assert got == [0], "a plugin step is handed node 0, as in a flow"
+
+
+def test_a_case_for_the_selected_device_still_wants_one(tc_bench):
+    _add_tc(tc_bench, "TC0064_demo.yaml", NO_DEVICE_TC.replace("  - stand.go: {speed: 3}\n", ""))
+    assert not tc_bench.testcases["0064"].error
+    tc_bench.dispatch("dev_toggle", {"node": 1})  # deselect
+    tc_bench.test_sel = {"0064", "0001"}
+    tc_bench.dispatch("run_start", {})
+    assert not tc_bench.running
+    assert any("no target device" in ln["msg"] for ln in tc_bench.logs)

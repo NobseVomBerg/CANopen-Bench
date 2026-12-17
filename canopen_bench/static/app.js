@@ -1757,7 +1757,8 @@ function TestsPage({ s, ui, setUi }) {
   const selIds = shown.map((x) => x[0]).filter((id) => t.sel.includes(id));
   // a run needs a DUT only where a selected case asks for the one picked
   // in the Devices box; a case that names its device by code brings its
-  // own, and the demo catalog needs none at all. Same rule the server
+  // own, and one without a device (dut: none) or the demo catalog needs
+  // none at all. Same rule the server
   // refuses on, so the button stops promising a run that cannot start.
   const selDevs = s.devices.filter((d) => d.sel);
   const dutMissing = !selDevs.length

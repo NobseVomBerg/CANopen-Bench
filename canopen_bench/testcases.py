@@ -448,6 +448,33 @@ def _check_step(step: object, extensions: dict | None = None) -> str | None:
     return f"unknown step primitive {key!r}"
 
 
+#: steps that go to the case's own device unless they name a node
+_DUT_STEPS = {"sdo_read", "sdo_write", "adjust", "nmt"}
+
+
+def _mentions(val: object, word: str) -> bool:
+    if isinstance(val, dict):
+        return any(_mentions(v, word) for v in val.values())
+    if isinstance(val, list):
+        return any(_mentions(v, word) for v in val)
+    return val == word
+
+
+def _needs_dut(step: dict) -> str | None:
+    """Why this step cannot stand in a case without a device (``dut:
+    none``), or None. Said when the file is read: in the run it would be
+    an SDO to node 0 somewhere in the middle of a demonstration."""
+    key, val = next(iter(step.items()))
+    if _mentions(val, "$node"):
+        return f"{key}: $node is the case's device, and dut: none has none"
+    own_node = isinstance(val, dict) and "node" in val
+    to_dut = key in _DUT_STEPS or (key == "wait_for" and isinstance(val, dict)
+                                   and "heartbeat" in val)
+    if to_dut and not own_node:
+        return f"{key}: needs a node of its own, the case has no device (dut: none)"
+    return None
+
+
 def _check_loops(steps: list) -> str | None:
     """Loops balanced and flat — within one step list.
 
@@ -657,8 +684,9 @@ def parse_testcase(text: str, filename: str, require_prefix: bool = True,
         problems.append("missing steps")
     if require_prefix and tc.id and not filename.startswith(f"TC{tc.id}_"):
         problems.append(f'id "{tc.id}" does not match filename prefix TC{tc.id}_')
-    if not (tc.dut == "selected" or (isinstance(tc.dut, dict) and set(tc.dut) == {"code"})):
-        problems.append('dut must be "selected" or {code: ...}')
+    if not (tc.dut in ("selected", "none")
+            or (isinstance(tc.dut, dict) and set(tc.dut) == {"code"})):
+        problems.append('dut must be "selected", "none" or {code: ...}')
     if tc.grade and tc.grade not in _GRADES:
         problems.append(f'grade must be one of {sorted(_GRADES)}, got "{tc.grade}"')
     if not isinstance(doc.get("variants") or [], list):
@@ -671,6 +699,8 @@ def parse_testcase(text: str, filename: str, require_prefix: bool = True,
             continue
         for step in group:
             if err := _check_step(step, extensions):
+                problems.append(err)
+            elif tc.dut == "none" and (err := _needs_dut(step)):
                 problems.append(err)
         if err := _check_labels(group):
             problems.append(f"{group_name}: {err}")
