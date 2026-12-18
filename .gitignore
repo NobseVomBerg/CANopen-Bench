@@ -10,3 +10,5 @@ node_modules/
 .venv/
 .coverage
 htmlcov/
+# this machine's list of plugin projects for start-bench.bat
+start-bench.local.txt

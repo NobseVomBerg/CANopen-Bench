@@ -4,3 +4,7 @@
 *.js text
 *.css text
 *.html text
+
+# cmd misreads labels in a batch file that has bare line feeds, and whether a
+# checkout turns them into CRLF is otherwise each machine's git setting.
+*.bat text eol=crlf
