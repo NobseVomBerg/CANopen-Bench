@@ -53,6 +53,10 @@ version before pushing anything that touches imports. If you touch the plugin AP
 [`plugins/cob-cpcusb/`](plugins/cob-cpcusb/) — CI runs the core suite
 without it first, to prove the core still works plugin-free, then
 installs this checkout's, runs its tests and the core suite again.
+What plugin packages outside this repository import and call is pinned in
+`tests/test_plugin_contract.py`. A failure there means a wheel already on a
+bench would stop working with the next upgrade, so read the top of that file
+before changing its table.
 
 New behavior needs a test next to it in `tests/`. The suite runs entirely
 against the demo bus; look at `tests/conftest.py` for the fixtures
@@ -89,7 +93,7 @@ the tool moving tells a bug reporter nothing.
 |---|---|---|
 | third | the default for a change to the tool | 1.0.4 → 1.0.5 |
 | second | a larger change, or anything that makes an existing workspace database or capture file need migrating | 1.0.7 → 1.1.0 |
-| first | a redesign, or a break that needs a manual step from the user | 1.4.2 → 2.0.0 |
+| first | a redesign, a break that needs a manual step from the user, or a break of what plugin packages are built against (`tests/test_plugin_contract.py`; plugins declare `<2`) | 1.4.2 → 2.0.0 |
 
 Bumping the second or first position resets the ones after it. The
 `pyproject.toml` entry is the only place to change — `canopen_bench.__version__`,

@@ -50,6 +50,16 @@ in the state log as well, not only on the console.
 Every hook is optional and defaults to "contributes nothing"; override
 only what you provide.
 
+## What a plugin can rely on
+
+A plugin is built once and stays on a bench as it is, while the core under
+it moves with every `pip install --upgrade canopen-bench`. Within one major
+version, therefore, what plugins import and call keeps its names and its
+call shapes, and every hook keeps the arguments it is called with. That
+list is pinned in [`tests/test_plugin_contract.py`](../tests/test_plugin_contract.py),
+which is why a plugin declares `canopen-bench>=<what it needs>,<2`. A break
+of it is the next major version.
+
 ## Hooks
 
 | Hook | Returns | What it contributes |
