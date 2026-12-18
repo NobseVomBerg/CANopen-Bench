@@ -38,6 +38,30 @@ browser, trace, test runs) works without an adapter.
 The install brings `cob-cpcusb` from PyPI as a dependency. To work on
 it, install the checkout's over it: `pip install -e ./plugins/cob-cpcusb`.
 
+### Windows: `start-bench.bat`
+
+On Windows, `start-bench.bat` does the whole round in one command: it pulls
+the checkout, builds the wheels of the core and of `plugins/cob-cpcusb`,
+installs them into the Python on your `PATH` and starts the bench. The first
+step that fails stops the run. It installs wheels rather than an editable
+install into a venv, and that is the point: every run checks what a user would
+receive, so a data file a wheel forgets to ship shows up here, not on a release
+day.
+
+Plugin projects of your own go in `start-bench.local.txt` next to the script,
+one folder per line: a folder with a `pyproject.toml`, relative to the checkout
+or absolute. Lines starting with `#` and blank lines are ignored, and git
+ignores the file, since it is this machine's. Listed projects are pulled (where
+their folder is in a git repository), built and installed after the core, in
+list order, so a plugin that needs another one goes below it. With
+`start-bench.bat nostart` the script does all of that except the start and ends
+with exit code 0; the `launcher` job in CI runs it that way on every push.
+
+```text
+# plugin projects on this machine
+..\cob-acme
+```
+
 ## Before you push
 
 ```bash

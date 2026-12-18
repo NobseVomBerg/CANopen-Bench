@@ -131,3 +131,70 @@ jobs:
           got=$(python3 -c "import json; print(json.load(open('state.json'))['version'])")
           echo "image answers $got, pyproject says $want"
           [ "$got" = "$want" ] || { docker logs bench; exit 1; }
+
+  # start-bench.bat is cmd, so nothing on Linux ever runs it, and a launcher
+  # nobody runs is found broken on the morning somebody needs it. Run here to
+  # its end (nostart: it pulls, builds and installs, and does not stay up
+  # serving), with a plugin project of its own listed, and then checked for
+  # what it is for: the installed wheels are what runs.
+  launcher:
+    # The script pulls, and a pull request's checkout is on no branch -
+    # neither is a tag's.
+    if: github.event_name == 'push' && github.ref_type == 'branch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      # What start-bench.local.txt is for: a plugin project in a repository
+      # of its own next to the checkout, and in a subfolder of it, which is
+      # how one sits in the real world - the repository is the pull, the
+      # folder is the project. The pull needs an origin and an upstream
+      # branch, so the repository gets a bare clone of itself to pull from.
+      - name: A plugin project in a repository of its own, listed
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $project = '..\cob-listed-repo\bench\plugin'
+          New-Item -ItemType Directory -Force -Path "$project\cob_listed" | Out-Null
+          Set-Content -Path "$project\cob_listed\__init__.py" -Value '"""A plugin project, named in start-bench.local.txt."""'
+          Set-Content -Path "$project\pyproject.toml" -Value @'
+          [build-system]
+          requires = ["setuptools>=77"]
+          build-backend = "setuptools.build_meta"
+
+          [project]
+          name = "cob-listed"
+          version = "0.0.1"
+
+          [tool.setuptools.packages.find]
+          include = ["cob_listed*"]
+          '@
+          git -C ..\cob-listed-repo init
+          git -C ..\cob-listed-repo add .
+          git -C ..\cob-listed-repo -c user.name=ci -c user.email=ci@example.invalid commit -m "A plugin project"
+          git clone --bare ..\cob-listed-repo ..\cob-listed-repo.git
+          git -C ..\cob-listed-repo remote add origin (Resolve-Path ..\cob-listed-repo.git).Path
+          git -C ..\cob-listed-repo fetch origin
+          $branch = git -C ..\cob-listed-repo branch --show-current
+          git -C ..\cob-listed-repo branch --set-upstream-to "origin/$branch"
+          Set-Content -Path start-bench.local.txt -Value @('# a plugin project in a repository of its own', '', '..\cob-listed-repo\bench\plugin')
+
+      # stdin from NUL: a pause on a failure path then returns, instead of
+      # waiting for a key nobody on a runner will press.
+      - name: start-bench.bat nostart
+        shell: cmd
+        run: call start-bench.bat nostart < NUL
+
+      # From the runner's temp folder: python puts the current folder first on
+      # its path, so from the checkout the imports below would find the source
+      # tree and prove nothing about the wheels.
+      - name: The installed wheels are what runs
+        working-directory: ${{ runner.temp }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip show canopen-bench cob-cpcusb cob-listed
+          python -c "import canopen_bench, cob_listed; paths = [canopen_bench.__file__, cob_listed.__file__]; print(paths); raise SystemExit(0 if all('site-packages' in p for p in paths) else 1)"
